@@ -33,19 +33,50 @@ class TelegramAPI:
         except urllib.error.URLError as e:
             raise RuntimeError(f"telegram {method}: {e.reason}") from None
 
-    def send(self, chat, text, reply_to=None):
+    def send(self, chat, text, reply_to=None, buttons=None):
+        """`buttons`: rows of (label, callback_data) shown under the message."""
         return self.call("sendMessage", {"chat_id": chat, "text": text,
-                                         "reply_to_message_id": reply_to})
+                                         "reply_to_message_id": reply_to,
+                                         "reply_markup": _keyboard(buttons)})
 
-    def photo(self, chat, jpeg, caption):
-        return self.call("sendPhoto", {"chat_id": chat, "caption": caption[:1024]},
-                         files={"photo": ("alert.jpg", jpeg, "image/jpeg")}, timeout=60)
+    def photo(self, chat, photo, caption):
+        """`photo`: JPEG bytes (uploaded), or the file_id of a photo sent before."""
+        params = {"chat_id": chat, "caption": caption[:1024]}
+        if isinstance(photo, str):
+            return self.call("sendPhoto", {**params, "photo": photo})
+        return self.call("sendPhoto", params,
+                         files={"photo": ("alert.jpg", photo, "image/jpeg")}, timeout=60)
+
+    def edit(self, chat, message_id, text):
+        """Replace a message's text and remove its buttons."""
+        return self.call("editMessageText", {"chat_id": chat, "message_id": message_id,
+                                             "text": text})
+
+    def answer_button(self, callback_id, text=None):
+        """Acknowledge a button tap (stops the spinner; `text` shows as a toast)."""
+        return self.call("answerCallbackQuery", {"callback_query_id": callback_id,
+                                                 "text": text})
+
+    def set_commands(self, commands, chat=None):
+        """The "/" menu: [(command, description)], for everyone or one chat."""
+        scope = {"type": "chat", "chat_id": chat} if chat else {"type": "default"}
+        return self.call("setMyCommands", {
+            "commands": json.dumps([{"command": c, "description": d} for c, d in commands]),
+            "scope": json.dumps(scope)})
 
     def updates(self, offset, timeout=50):
-        """Long polling: waits up to `timeout` s for new messages."""
+        """Long polling: waits up to `timeout` s for new messages and button taps."""
         return self.call("getUpdates", {"timeout": timeout, "offset": offset,
-                                        "allowed_updates": json.dumps(["message"])},
+                                        "allowed_updates": json.dumps(["message",
+                                                                       "callback_query"])},
                          timeout=timeout + 15)
+
+
+def _keyboard(buttons):
+    if not buttons:
+        return None
+    return json.dumps({"inline_keyboard": [[{"text": label, "callback_data": data}
+                                            for label, data in row] for row in buttons]})
 
 
 def _multipart(params, files):

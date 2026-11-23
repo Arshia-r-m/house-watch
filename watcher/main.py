@@ -19,6 +19,7 @@ from core import Watcher
 from describer import Describer
 from detector import PersonDetector
 from imaging import annotate, to_jpeg
+from members import MemberStore
 from telegram_api import TelegramAPI
 from telegram_bot import TelegramBot, TelegramNotifier
 
@@ -72,17 +73,22 @@ def main():
 
     if not chat:  # setup mode: only answer with the chat id
         log.info("started in setup mode (no TELEGRAM_CHAT_ID)")
-        TelegramBot(api, chat).poll_forever()
+        TelegramBot(api).poll_forever()
         return
 
+    members = MemberStore(config.DATA_DIR / "members.json", admin_id=chat)
+    notifier = TelegramNotifier(api, members)
     watcher = Watcher(
-        camera, detector, describer, TelegramNotifier(api, chat),
+        camera, detector, describer, notifier,
         check_interval=config.CHECK_INTERVAL, capture_seconds=config.CAPTURE_SECONDS,
         frame_every=config.FRAME_EVERY, summary_interval=config.SUMMARY_INTERVAL,
         data_dir=config.DATA_DIR, keep_alert_days=config.KEEP_ALERT_DAYS)
-    log.info("started: watching %s, every %ss, chat %s",
-             "ON" if watcher.enabled else "OFF", config.CHECK_INTERVAL, chat)
-    threading.Thread(target=TelegramBot(api, chat, watcher).poll_forever, daemon=True).start()
+    log.info("started: watching %s, every %ss, admin %s, %d member(s)",
+             "ON" if watcher.enabled else "OFF", config.CHECK_INTERVAL, chat,
+             len(members.list("members")))
+    bot = TelegramBot(api, members, watcher, notifier)
+    bot.setup_menu()
+    threading.Thread(target=bot.poll_forever, daemon=True).start()
     watcher.run_forever()
 
 

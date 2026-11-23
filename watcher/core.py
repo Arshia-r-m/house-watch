@@ -77,6 +77,8 @@ class Period:
 @dataclass
 class Status:
     enabled: bool
+    changed_by: str | None        # who last switched watching on/off (None: never/unknown)
+    changed_at: float | None      # when (epoch seconds)
     busy: bool                    # a check is running right now
     last: CheckResult | None
     next_check_in: int | None     # seconds; None when watching is off
@@ -87,9 +89,15 @@ class Status:
 
 
 class Notifier(Protocol):
-    """Where the core sends events. Implemented by telegram_bot.TelegramNotifier."""
+    """Where the core sends events. Implemented by telegram_bot.TelegramNotifier.
+
+    `by` is whatever the controller passed to enable/disable/request_check
+    (for Telegram: a members.Person). The core only ever uses str(by).
+    """
 
     def started(self, enabled: bool): ...
+
+    def watching_changed(self, enabled: bool, by): ...
 
     def person_alert(self, alert: PersonAlert):
         """Send at once. Return a reference that is passed to person_description."""
@@ -102,7 +110,7 @@ class Notifier(Protocol):
 
     def camera_recovered(self): ...
 
-    def manual_result(self, result: CheckResult):
+    def manual_result(self, result: CheckResult, by):
         """A requested check found nobody, or could not see (a person -> person_alert)."""
 
 
@@ -135,36 +143,45 @@ class Watcher:
         self.alert_dir = Path(data_dir) / "alerts"
 
         self._lock = threading.Lock()          # one check at a time
+        self._state_lock = threading.Lock()    # one on/off change at a time
         self._check_now = threading.Event()    # set by request_check() and enable()
-        self.enabled = self._load_state().get("enabled", True)
+        self._manual_by = None                 # who asked for the pending manual check
+        state = self._load_state()
+        self.enabled = state.get("enabled", True)
+        self.changed_by = state.get("changed_by")
+        self.changed_at = state.get("changed_at")
         self._fail_streak, self._fail_alerted = 0, False
         self._last = None
         self._next_at = time.time()
         self._period = Period()
 
     # -- controls (called by the bot) --
-    def enable(self):
-        """Start watching and check right away."""
-        self.enabled = True
-        self._save_state()
+    def enable(self, by=None):
+        """Start watching and check right away. False if it was already on."""
+        if not self._switch(True, by):
+            return False
         self._period = Period()
+        self._manual_by = by       # the first check's result goes to whoever switched on
         self._check_now.set()
+        return True
 
-    def disable(self):
-        """Stop camera checks and all-clear messages until enable()."""
-        self.enabled = False
-        self._save_state()
+    def disable(self, by=None):
+        """Stop camera checks and all-clear messages. False if it was already off."""
+        return self._switch(False, by)
 
-    def request_check(self):
+    def request_check(self, by=None):
         """Check now, even when disabled. False if a check is already running."""
         if self._lock.locked():
             return False
+        self._manual_by = by
         self._check_now.set()
         return True
 
     def status(self):
         return Status(
             enabled=self.enabled,
+            changed_by=self.changed_by,
+            changed_at=self.changed_at,
             busy=self._lock.locked(),
             last=self._last,
             next_check_in=max(0, int(self._next_at - time.time())) if self.enabled else None,
@@ -180,9 +197,10 @@ class Watcher:
         while True:
             manual = self._check_now.wait(max(0.0, self._next_at - time.time()))
             self._check_now.clear()
+            by, self._manual_by = self._manual_by, None
             if manual or self.enabled:
                 try:
-                    self._check(manual)
+                    self._check(manual, by)
                 except Exception:  # noqa: BLE001
                     log.exception("check crashed")
             if not manual or time.time() >= self._next_at:
@@ -191,7 +209,19 @@ class Watcher:
             self._prune_alerts()
 
     # -- internals --
-    def _check(self, manual):
+    def _switch(self, enabled, by):
+        with self._state_lock:
+            if self.enabled == enabled:
+                return False
+            self.enabled = enabled
+            self.changed_by = str(by) if by is not None else None
+            self.changed_at = time.time()
+            self._save_state()
+        log.info("watching %s by %s", "ON" if enabled else "OFF", self.changed_by)
+        self._notify("watching_changed", enabled, by)
+        return True
+
+    def _check(self, manual, by=None):
         with self._lock:
             r = inspect(self.camera, self.detector, self.capture_seconds, self.frame_every)
             self._last = r
@@ -210,7 +240,7 @@ class Watcher:
                     self._fail_alerted = True
                     self._notify("camera_failing", r.error)
                 if manual:
-                    self._notify("manual_result", r)
+                    self._notify("manual_result", r, by)
                 return
 
             if self._fail_alerted:
@@ -219,7 +249,7 @@ class Watcher:
 
             if r.outcome == "clear":
                 if manual:
-                    self._notify("manual_result", r)
+                    self._notify("manual_result", r, by)
                 return
 
             p.people += 1
@@ -270,5 +300,6 @@ class Watcher:
 
     def _save_state(self):
         tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"enabled": self.enabled}))
+        tmp.write_text(json.dumps({"enabled": self.enabled, "changed_by": self.changed_by,
+                                   "changed_at": self.changed_at}))
         tmp.replace(self.state_file)

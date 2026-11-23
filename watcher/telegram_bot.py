@@ -1,82 +1,125 @@
-"""Telegram side: turns core events into messages, and commands into core calls.
+"""Telegram side: turns core events into messages, and messages into core calls.
 
-TelegramNotifier  - implements core.Notifier (what the watcher reports)
-TelegramBot       - long-polls for messages and handles /on /off /check /status /help
-Only messages from TELEGRAM_CHAT_ID are obeyed. Without a chat id the bot is in
-setup mode and just tells whoever writes to it their chat id.
+TelegramNotifier  - implements core.Notifier: sends every event to all members
+TelegramBot       - long-polls Telegram; handles commands, join requests and the
+                    admin's buttons (approve / deny / remove / unblock)
+
+Roles (see members.py): the admin (TELEGRAM_CHAT_ID) and approved members can
+use /on /off /check /status /help; only the admin can manage members (/members).
+Strangers who write to the bot are offered to the admin as a join request.
+Only private chats count: if the bot is added to a group, it ignores it.
 """
 import logging
 import time
 from datetime import datetime
 
+from members import Person
+
 log = logging.getLogger("house-watch")
+
+MEMBER_COMMANDS = [("on", "Start watching"), ("off", "Stop watching"),
+                   ("check", "Check the camera right now"), ("status", "Show the state"),
+                   ("help", "List commands")]
+ADMIN_COMMANDS = MEMBER_COMMANDS + [("members", "Manage who can use the bot")]
 
 
 def _every(seconds):
     return "hour" if seconds == 3600 else f"{seconds // 60} min"
 
 
+def _hm(epoch=None):
+    return datetime.fromtimestamp(epoch or time.time()).strftime("%H:%M")
+
+
 class TelegramNotifier:
-    def __init__(self, api, chat_id):
-        self.api, self.chat = api, chat_id
+    """Sends core events to the admin and every member."""
 
-    def _send(self, text, reply_to=None):
+    def __init__(self, api, members):
+        self.api, self.members = api, members
+
+    def send(self, chat, text, reply_to=None, buttons=None):
         try:
-            return self.api.send(self.chat, text, reply_to)
+            return self.api.send(chat, text, reply_to, buttons)
         except Exception as e:  # noqa: BLE001
-            log.error("could not send telegram message: %s", e)
+            log.error("could not send telegram message to %s: %s", chat, e)
+            return None
 
+    def broadcast(self, text, exclude=()):
+        for chat in self.members.recipients():
+            if chat not in exclude:
+                self.send(chat, text)
+
+    # -- core.Notifier events --
     def started(self, enabled):
-        self._send(f"🏠 house-watch started. Watching is {'ON' if enabled else 'OFF'}. "
-                   "Send /help for commands.")
+        self.broadcast(f"🏠 house-watch started. Watching is {'ON' if enabled else 'OFF'}. "
+                       "Send /help for commands.")
+
+    def watching_changed(self, enabled, by):
+        icon, state = ("👁", "ON") if enabled else ("💤", "OFF")
+        who = getattr(by, "chat_id", None)
+        self.broadcast(f"{icon} {by or 'Someone'} turned watching {state} ({_hm()}).",
+                       exclude=(who,))
 
     def person_alert(self, a):
+        """Photo to everyone; uploaded once, then re-sent by Telegram file_id."""
         caption = (f"🚨 Person detected at {a.seen_at}\n"
                    f"{a.people} person(s) in the clearest frame; seen in "
                    f"{a.frames_with_people} of {a.frames} frames (confidence {a.confidence:.0%}).\n"
                    "Description follows…")
-        try:
-            return self.api.photo(self.chat, a.photo, caption)["message_id"]
-        except Exception as e:  # noqa: BLE001
-            log.error("could not send alert photo: %s", e)
-            self._send(caption)
-            return None
+        refs, photo = {}, a.photo
+        for chat in self.members.recipients():
+            try:
+                msg = self.api.photo(chat, photo, caption)
+                refs[chat] = msg["message_id"]
+                if isinstance(photo, bytes) and msg.get("photo"):
+                    photo = msg["photo"][-1]["file_id"]   # largest size, reuse for the rest
+            except Exception as e:  # noqa: BLE001
+                log.error("could not send alert photo to %s: %s", chat, e)
+                sent = self.send(chat, caption)
+                refs[chat] = sent["message_id"] if sent else None
+        return refs
 
-    def person_description(self, ref, text, error):
-        self._send(f"🧠 {text}" if text else
-                   f"🧠 (no description: the local model failed: {error})", reply_to=ref)
+    def person_description(self, refs, text, error):
+        msg = f"🧠 {text}" if text else f"🧠 (no description: the local model failed: {error})"
+        for chat in self.members.recipients():
+            self.send(chat, msg, reply_to=(refs or {}).get(chat))
 
     def all_clear(self, p, end):
-        since, until = (datetime.fromtimestamp(x).strftime("%H:%M") for x in (p.start, end))
-        lines = [f"🟢 All clear {since}–{until}: {p.checks} checks, nobody seen."]
+        lines = [f"🟢 All clear {_hm(p.start)}–{_hm(end)}: {p.checks} checks, nobody seen."]
         if p.dark:
             lines.append(f"🌙 {p.dark} check(s) were too dark to see anything.")
         if p.failed:
             lines.append(f"⚠️ {p.failed} check(s) failed (camera unreachable).")
-        self._send("\n".join(lines))
+        self.broadcast("\n".join(lines))
 
     def camera_failing(self, error):
-        self._send(f"⚠️ Camera checks are failing: {error}\nI'll tell you when they work again.")
+        self.broadcast(f"⚠️ Camera checks are failing: {error}\n"
+                       "I'll tell you when they work again.")
 
     def camera_recovered(self):
-        self._send("✅ Camera checks are working again.")
+        self.broadcast("✅ Camera checks are working again.")
 
-    def manual_result(self, r):
+    def manual_result(self, r, by):
+        """Only to whoever asked (a person found would have gone to everyone)."""
+        chat = getattr(by, "chat_id", None) or self.members.admin_id
         if r.outcome == "clear":
-            self._send(f"✅ Manual check: nobody seen ({r.frames} frames).")
+            self.send(chat, f"✅ Check: nobody seen ({r.frames} frames).")
         else:
-            self._send(f"Manual check: {r.text()}")
+            self.send(chat, f"Check: {r.text()}")
 
 
 class TelegramBot:
-    def __init__(self, api, chat_id, watcher=None):
-        self.api, self.chat, self.watcher = api, chat_id, watcher
+    def __init__(self, api, members=None, watcher=None, notifier=None):
+        """members=None means setup mode: only tell people their chat id."""
+        self.api, self.members, self.watcher, self.notifier = api, members, watcher, notifier
 
-    def _reply(self, chat, text):
+    def setup_menu(self):
+        """The "/" command menu: member commands for all, plus /members for the admin."""
         try:
-            self.api.send(chat, text)
+            self.api.set_commands(MEMBER_COMMANDS)
+            self.api.set_commands(ADMIN_COMMANDS, chat=self.members.admin_id)
         except Exception as e:  # noqa: BLE001
-            log.error("could not send telegram message: %s", e)
+            log.warning("could not set the command menu: %s", e)
 
     def poll_forever(self):
         offset = None
@@ -84,53 +127,187 @@ class TelegramBot:
             try:
                 for u in self.api.updates(offset):
                     offset = u["update_id"] + 1
-                    if "message" in u:
-                        try:
-                            self.handle(u["message"])
-                        except Exception:  # noqa: BLE001
-                            log.exception("command failed")
+                    try:
+                        self.handle_update(u)
+                    except Exception:  # noqa: BLE001
+                        log.exception("update failed")
             except Exception as e:  # noqa: BLE001
                 log.warning("telegram poll failed: %s", e)
                 time.sleep(10)
 
-    def handle(self, msg):
-        chat = str(msg.get("chat", {}).get("id", ""))
-        words = (msg.get("text") or "").split()
-        cmd = words[0].split("@")[0].lower() if words else ""
+    def handle_update(self, u):
+        if "message" in u:
+            self.handle_message(u["message"])
+        elif "callback_query" in u:
+            self.handle_button(u["callback_query"])
 
-        if not self.chat:
-            log.warning("setup: message from chat id %s", chat)
-            self._reply(chat, f"Setup mode. Your chat id is {chat}.\n"
-                              "Put TELEGRAM_CHAT_ID=<that number> in "
-                              "~/Services/house-watch/.env and restart the service.")
-            return
-        if chat != self.chat:
-            log.warning("ignored message from unknown chat %s", chat)
+    def _reply(self, chat, text, buttons=None):
+        try:
+            return self.api.send(chat, text, buttons=buttons)
+        except Exception as e:  # noqa: BLE001
+            log.error("could not send telegram message to %s: %s", chat, e)
+            return None
+
+    # -- messages --
+    def handle_message(self, msg):
+        chat = msg.get("chat", {})
+        if chat.get("type") != "private":
+            return                                  # groups/channels are ignored
+        chat_id = str(chat.get("id", ""))
+        if self.members is None:                    # setup mode
+            log.warning("setup: message from chat id %s", chat_id)
+            self._reply(chat_id, f"Setup mode. Your chat id is {chat_id}.\n"
+                                 "Put TELEGRAM_CHAT_ID=<that number> in "
+                                 "~/Services/house-watch/.env and restart the service.")
             return
 
-        w = self.watcher
+        person = Person.from_message(msg)
+        role = self.members.role(chat_id)
+        if role in ("admin", "member"):
+            words = (msg.get("text") or "").split()
+            cmd = words[0].split("@")[0].lower() if words else ""
+            self.command(person, role, cmd)
+        elif role == "pending":
+            self._reply(chat_id, "⏳ Your request is still waiting for the admin's approval.")
+        elif role == "blocked":
+            log.info("ignored message from blocked chat %s", chat_id)
+        else:
+            self.join_request(person)
+
+    def command(self, person, role, cmd):
+        w, chat = self.watcher, person.chat_id
         if cmd == "/on":
-            w.enable()
-            s = w.status()
-            self._reply(chat, f"👁 Watching ON: checking every {_every(s.check_interval)}, "
-                              f"all-clear every {_every(s.summary_interval)}. Checking now…")
+            if w.enable(by=person):
+                s = w.status()
+                self._reply(chat, f"👁 Watching ON: checking every {_every(s.check_interval)}, "
+                                  f"all-clear every {_every(s.summary_interval)}. "
+                                  "Everyone has been told. Checking now…")
+            else:
+                self._reply(chat, f"Watching is already ON{self._since()}.")
         elif cmd == "/off":
-            w.disable()
-            self._reply(chat, "💤 Watching OFF: no camera checks and no messages until /on.")
+            if w.disable(by=person):
+                self._reply(chat, "💤 Watching OFF: no camera checks and no messages until /on. "
+                                  "Everyone has been told.")
+            else:
+                self._reply(chat, f"Watching is already OFF{self._since()}.")
         elif cmd == "/check":
-            if w.request_check():
+            if w.request_check(by=person):
                 self._reply(chat, f"Checking now ({w.status().capture_seconds} s)…")
             else:
                 self._reply(chat, "Already checking, the result follows.")
         elif cmd == "/status":
-            s = w.status()
-            nxt = (f"next check in {s.next_check_in // 60} min" if s.enabled
-                   else "no checks scheduled")
-            p = s.period
-            self._reply(chat, f"Watching: {'ON' if s.enabled else 'OFF'} ({nxt})\n"
-                              f"Last check: {s.last.text() if s.last else 'no check yet'}\n"
-                              f"This period: {p.checks} checks, {p.people} with a person, "
-                              f"{p.dark} dark, {p.failed} failed.")
+            self._reply(chat, self._status_text(role))
+        elif cmd == "/members" and role == "admin":
+            self.show_members()
         else:
+            extra = "\n/members – manage who can use the bot" if role == "admin" else ""
             self._reply(chat, "Commands:\n/on – start watching\n/off – stop watching\n"
-                              "/check – check right now\n/status – show state")
+                              "/check – check right now\n/status – show state" + extra)
+
+    def _since(self):
+        s = self.watcher.status()
+        if not s.changed_at:
+            return ""
+        return f" (since {_hm(s.changed_at)}" + (f", by {s.changed_by})" if s.changed_by else ")")
+
+    def _status_text(self, role):
+        s = self.watcher.status()
+        nxt = (f"next check in {s.next_check_in // 60} min" if s.enabled
+               else "no checks scheduled")
+        p = s.period
+        lines = [f"Watching: {'ON' if s.enabled else 'OFF'}{self._since()}, {nxt}",
+                 f"Last check: {s.last.text() if s.last else 'no check yet'}",
+                 f"This period: {p.checks} checks, {p.people} with a person, "
+                 f"{p.dark} dark, {p.failed} failed."]
+        if role == "admin":
+            lines.append(f"Members: {len(self.members.list('members'))}, "
+                         f"waiting: {len(self.members.list('pending'))}")
+        return "\n".join(lines)
+
+    # -- joining --
+    def join_request(self, person):
+        if not self.members.request(person):
+            log.warning("join request from %s refused: too many pending", person.chat_id)
+            self._reply(person.chat_id, "Sorry, too many requests are waiting. Try again later.")
+            return
+        log.info("join request from %s (%s)", person.label, person.chat_id)
+        self._reply(person.chat_id, "🙋 This is a private home-security bot. "
+                                    "Your request to join has been sent to the admin.")
+        self._reply(self.members.admin_id,
+                    f"🙋 {person.label} wants to use house-watch.\n"
+                    "Approved members get every alert and can switch watching on/off.",
+                    buttons=[[("✅ Approve", f"approve:{person.chat_id}"),
+                              ("🚫 Deny", f"deny:{person.chat_id}")]])
+
+    def show_members(self):
+        admin = self.members.admin_id
+        members = self.members.list("members")
+        pending = self.members.list("pending")
+        blocked = self.members.list("blocked")
+        if not (members or pending or blocked):
+            self._reply(admin, "No members yet. Housemates can join by opening this bot "
+                               "and pressing Start; you'll get Approve / Deny buttons.")
+            return
+        for p in members:
+            self._reply(admin, f"👤 {p.label}, member since {p.since[:10]}",
+                        buttons=[[("Remove", f"remove:{p.chat_id}")]])
+        for p in pending:
+            self._reply(admin, f"⏳ {p.label} asked to join on {p.since[:10]}",
+                        buttons=[[("✅ Approve", f"approve:{p.chat_id}"),
+                                  ("🚫 Deny", f"deny:{p.chat_id}")]])
+        for p in blocked:
+            self._reply(admin, f"🚫 {p.label}, denied on {p.since[:10]}",
+                        buttons=[[("Unblock (may ask again)", f"unblock:{p.chat_id}")]])
+
+    # -- admin buttons --
+    def handle_button(self, cq):
+        cb_id = cq.get("id")
+        if str(cq.get("from", {}).get("id")) != self.members.admin_id:
+            self.api.answer_button(cb_id, "Only the admin can do this.")
+            return
+        action, _, target = (cq.get("data") or "").partition(":")
+        handler = {"approve": self._approve, "deny": self._deny,
+                   "remove": self._remove, "unblock": self._unblock}.get(action)
+        result = handler(target) if handler else None
+        self.api.answer_button(cb_id, None if result else "Already handled.")
+        msg = cq.get("message") or {}
+        if result and msg:   # replace the buttons with what was done
+            try:
+                self.api.edit(msg["chat"]["id"], msg["message_id"], result)
+            except Exception as e:  # noqa: BLE001
+                log.warning("could not edit admin message: %s", e)
+
+    def _approve(self, chat_id):
+        p = self.members.approve(chat_id)
+        if not p:
+            return None
+        log.info("approved %s (%s)", p.label, p.chat_id)
+        s = self.watcher.status()
+        self._reply(p.chat_id, f"✅ Welcome to house-watch, {p.name}! You'll get alerts and "
+                               "all-clears. Watching is currently "
+                               f"{'ON' if s.enabled else 'OFF'}.\nSend /help for commands.")
+        self.notifier.broadcast(f"👋 {p.name} joined house-watch.",
+                                exclude=(p.chat_id, self.members.admin_id))
+        return f"✅ {p.label} approved."
+
+    def _deny(self, chat_id):
+        p = self.members.deny(chat_id)
+        if not p:
+            return None
+        log.info("denied %s (%s)", p.label, p.chat_id)
+        self._reply(p.chat_id, "Your request to join was declined.")
+        return f"🚫 {p.label} denied. Further messages from them are ignored."
+
+    def _remove(self, chat_id):
+        p = self.members.remove(chat_id)
+        if not p:
+            return None
+        log.info("removed %s (%s)", p.label, p.chat_id)
+        self._reply(p.chat_id, "You were removed from house-watch and will get no more messages.")
+        self.notifier.broadcast(f"👋 {p.name} was removed from house-watch.",
+                                exclude=(self.members.admin_id,))
+        return f"Removed {p.label}."
+
+    def _unblock(self, chat_id):
+        p = self.members.unblock(chat_id)
+        return f"{p.label} unblocked; they can ask to join again." if p else None
