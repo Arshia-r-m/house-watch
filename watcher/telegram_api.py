@@ -47,6 +47,17 @@ class TelegramAPI:
         return self.call("sendPhoto", params,
                          files={"photo": ("alert.jpg", photo, "image/jpeg")}, timeout=60)
 
+    def video(self, chat, mp4, caption):
+        """Upload an MP4 as a playable video (bots may upload up to 50 MB)."""
+        return self.call("sendVideo", {"chat_id": chat, "caption": caption[:1024],
+                                       "supports_streaming": "true"},
+                         files={"video": ("check.mp4", mp4, "video/mp4")}, timeout=180)
+
+    def document(self, chat, data, filename, mime, caption):
+        """Upload any file as a download (fallback when sendVideo refuses a clip)."""
+        return self.call("sendDocument", {"chat_id": chat, "caption": caption[:1024]},
+                         files={"document": (filename, data, mime)}, timeout=180)
+
     def edit(self, chat, message_id, text):
         """Replace a message's text and remove its buttons."""
         return self.call("editMessageText", {"chat_id": chat, "message_id": message_id,

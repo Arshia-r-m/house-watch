@@ -27,6 +27,14 @@ PERSON = Image.new("RGB", (64, 48), (200, 100, 100))
 
 class FakeCamera:
     mode = "empty"
+    record_fail = False
+    recorded = 0
+
+    def record(self, seconds):
+        self.recorded += 1
+        if self.record_fail:
+            raise TimeoutError("go2rtc slow")
+        return b"MP4DATA"
 
     def capture(self, seconds, every):
         t = datetime.now().strftime("%H:%M:%S")
@@ -70,6 +78,19 @@ class FakeAPI:
             self.uploads += 1
         self.out.append({"kind": "photo", "chat": str(chat), "text": caption})
         return {"message_id": self._id(), "photo": [{"file_id": "small"}, {"file_id": "FILE"}]}
+
+    video_fail = False
+
+    def video(self, chat, mp4, caption):
+        if self.video_fail:
+            raise RuntimeError("telegram sendVideo: HTTP 400 wrong file")
+        self.out.append({"kind": "video", "chat": str(chat), "text": caption, "size": len(mp4)})
+        return {"message_id": self._id()}
+
+    def document(self, chat, data, filename, mime, caption):
+        self.out.append({"kind": "document", "chat": str(chat), "text": caption,
+                         "filename": filename})
+        return {"message_id": self._id()}
 
     def edit(self, chat, message_id, text):
         self.out.append({"kind": "edit", "chat": str(chat), "text": text})
@@ -121,6 +142,13 @@ class Base(unittest.TestCase):
     def join(self, chat, name):
         self.say(chat, "/start", name)
         self.tap(ADMIN, f"approve:{chat}")
+
+    def run_requested_check(self):
+        """What Watcher.run_forever does after /check or /on set the event."""
+        by, self.w._manual_by = self.w._manual_by, None
+        record, self.w._record_next = self.w._record_next, False
+        self.w._check(True, by, record)
+        return self.api.take()
 
     def to(self, out, chat):
         return [m for m in out if m.get("chat") == chat]
@@ -334,6 +362,55 @@ class SharedStateTests(Base):
         self.w._check(True, by)
         out = self.api.take()
         self.assertEqual([m["chat"] for m in out], [SARA])
+
+
+class CheckVideoTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.join(SARA, "Sara")
+        self.join(BOB, "Bob")
+        self.api.take()
+
+    def test_check_sends_video_only_to_asker(self):
+        out = self.say(SARA, "/check")
+        self.assertIn("video follow", out[0]["text"])
+        out = self.run_requested_check()
+        self.assertEqual(len(out), 1)
+        self.assertEqual((out[0]["kind"], out[0]["chat"]), ("video", SARA))
+        self.assertIn("nobody seen", out[0]["text"])
+        self.assertEqual(out[0]["size"], len(b"MP4DATA"))
+
+    def test_check_with_person_alerts_everyone_and_asker_gets_video(self):
+        self.cam.mode = "person"
+        self.say(SARA, "/check")
+        out = self.run_requested_check()
+        photos = [m["chat"] for m in out if m["kind"] == "photo"]
+        self.assertEqual(sorted(photos), sorted([ADMIN, SARA, BOB]))
+        videos = [m for m in out if m["kind"] == "video"]
+        self.assertEqual([v["chat"] for v in videos], [SARA])
+        self.assertIn("PERSON seen", videos[0]["text"])
+
+    def test_scheduled_check_and_on_do_not_record(self):
+        self.w._check(False)
+        self.say(SARA, "/off")
+        self.say(SARA, "/on")
+        self.run_requested_check()
+        self.assertEqual(self.cam.recorded, 0)
+
+    def test_recording_failure_still_reports(self):
+        self.cam.record_fail = True
+        self.say(SARA, "/check")
+        out = self.run_requested_check()
+        self.assertEqual(out[0]["kind"], "msg")
+        self.assertIn("nobody seen", out[0]["text"])
+        self.assertIn("No video: TimeoutError", out[0]["text"])
+
+    def test_video_rejected_falls_back_to_file(self):
+        self.api.video_fail = True
+        self.say(SARA, "/check")
+        out = self.run_requested_check()
+        self.assertEqual(out[0]["kind"], "document")
+        self.assertTrue(out[0]["filename"].endswith(".mp4"))
 
 
 if __name__ == "__main__":

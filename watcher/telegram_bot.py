@@ -100,12 +100,28 @@ class TelegramNotifier:
         self.broadcast("✅ Camera checks are working again.")
 
     def manual_result(self, r, by):
-        """Only to whoever asked (a person found would have gone to everyone)."""
+        """Result + video, only to whoever asked (a person found also went to everyone)."""
         chat = getattr(by, "chat_id", None) or self.members.admin_id
-        if r.outcome == "clear":
-            self.send(chat, f"✅ Check: nobody seen ({r.frames} frames).")
-        else:
-            self.send(chat, f"Check: {r.text()}")
+        text = (f"✅ Check: nobody seen ({r.frames} frames)." if r.outcome == "clear"
+                else f"🚨 Check: {r.text()}" if r.outcome == "person"
+                else f"Check: {r.text()}")
+        if r.video:
+            caption = f"{text}\n🎥 Video of the whole check."
+            try:
+                self.api.video(chat, r.video, caption)
+                return
+            except Exception as e:  # noqa: BLE001
+                log.warning("sendVideo failed (%s), sending the clip as a file", e)
+            try:
+                self.api.document(chat, r.video, f"check-{r.at:%Y%m%d-%H%M%S}.mp4",
+                                  "video/mp4", caption)
+                return
+            except Exception as e:  # noqa: BLE001
+                log.error("could not send the check video: %s", e)
+                text += "\n(The video could not be sent.)"
+        elif r.video_error:
+            text += f"\n(No video: {r.video_error})"
+        self.send(chat, text)
 
 
 class TelegramBot:
@@ -192,7 +208,8 @@ class TelegramBot:
                 self._reply(chat, f"Watching is already OFF{self._since()}.")
         elif cmd == "/check":
             if w.request_check(by=person):
-                self._reply(chat, f"Checking now ({w.status().capture_seconds} s)…")
+                self._reply(chat, f"Checking now ({w.status().capture_seconds} s); "
+                                  "the result and a video follow…")
             else:
                 self._reply(chat, "Already checking, the result follows.")
         elif cmd == "/status":

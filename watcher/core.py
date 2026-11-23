@@ -27,6 +27,8 @@ class CheckResult:
     error: str | None = None                   # last camera error, if any
     hits: list = field(default_factory=list)   # [(time, img, [Detection])] frames with people
     best: tuple | None = None                  # the hit with the most confident person
+    video: bytes | None = None                 # MP4 of the whole look (requested checks only)
+    video_error: str | None = None             # why there is no video, if recording failed
 
     @property
     def outcome(self):
@@ -111,14 +113,30 @@ class Notifier(Protocol):
     def camera_recovered(self): ...
 
     def manual_result(self, result: CheckResult, by):
-        """A requested check found nobody, or could not see (a person -> person_alert)."""
+        """Result of a requested check, with result.video when recording worked.
+        (If a person was found, person_alert has already gone to everyone.)"""
 
 
 # ---- one check ----------------------------------------------------------------
-def inspect(camera, detector, seconds, every):
-    """Look for `seconds` s and run the detector on every frame."""
+def inspect(camera, detector, seconds, every, record=False):
+    """Look for `seconds` s and run the detector on every frame.
+    With `record`, also record the same `seconds` as video, in parallel."""
+    clip = {}
+    if record:
+        def _record():
+            try:
+                clip["video"] = camera.record(seconds)
+            except Exception as e:  # noqa: BLE001
+                clip["error"] = f"{type(e).__name__}: {e}"
+        recorder = threading.Thread(target=_record, daemon=True)
+        recorder.start()
     cap = camera.capture(seconds, every)
-    r = CheckResult(at=datetime.now(), frames=len(cap.frames), dark=cap.dark, error=cap.error)
+    if record:
+        recorder.join(timeout=seconds + 40)
+        if recorder.is_alive():
+            clip["error"] = "recording did not finish in time"
+    r = CheckResult(at=datetime.now(), frames=len(cap.frames), dark=cap.dark, error=cap.error,
+                    video=clip.get("video"), video_error=clip.get("error"))
     for t, img in cap.frames:
         dets = detector.detect(img)
         if dets:
@@ -146,6 +164,7 @@ class Watcher:
         self._state_lock = threading.Lock()    # one on/off change at a time
         self._check_now = threading.Event()    # set by request_check() and enable()
         self._manual_by = None                 # who asked for the pending manual check
+        self._record_next = False              # attach a video to the next check (/check)
         state = self._load_state()
         self.enabled = state.get("enabled", True)
         self.changed_by = state.get("changed_by")
@@ -169,11 +188,13 @@ class Watcher:
         """Stop camera checks and all-clear messages. False if it was already off."""
         return self._switch(False, by)
 
-    def request_check(self, by=None):
-        """Check now, even when disabled. False if a check is already running."""
+    def request_check(self, by=None, video=True):
+        """Check now, even when disabled, with a video of it unless `video=False`.
+        False if a check is already running."""
         if self._lock.locked():
             return False
         self._manual_by = by
+        self._record_next = video
         self._check_now.set()
         return True
 
@@ -198,9 +219,10 @@ class Watcher:
             manual = self._check_now.wait(max(0.0, self._next_at - time.time()))
             self._check_now.clear()
             by, self._manual_by = self._manual_by, None
+            record, self._record_next = self._record_next, False
             if manual or self.enabled:
                 try:
-                    self._check(manual, by)
+                    self._check(manual, by, record)
                 except Exception:  # noqa: BLE001
                     log.exception("check crashed")
             if not manual or time.time() >= self._next_at:
@@ -221,9 +243,10 @@ class Watcher:
         self._notify("watching_changed", enabled, by)
         return True
 
-    def _check(self, manual, by=None):
+    def _check(self, manual, by=None, record=False):
         with self._lock:
-            r = inspect(self.camera, self.detector, self.capture_seconds, self.frame_every)
+            r = inspect(self.camera, self.detector, self.capture_seconds, self.frame_every,
+                        record=record)
             self._last = r
             p = self._period
             p.checks += 1
@@ -254,6 +277,8 @@ class Watcher:
 
             p.people += 1
             self._alert(r)
+            if manual:   # the asker also gets the result + video
+                self._notify("manual_result", r, by)
 
     def _alert(self, r):
         t, img, dets = r.best

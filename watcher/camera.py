@@ -22,6 +22,7 @@ class Capture:
 class Camera:
     def __init__(self, url, user, password, stream, dark_level=12):
         self.url = f"{url}/api/frame.jpeg?src={urllib.parse.quote(stream)}"
+        self.clip_url = f"{url}/api/stream.mp4?src={urllib.parse.quote(stream)}&video=h264"
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         self.headers = {"Authorization": f"Basic {token}"}
         self.dark_level = dark_level
@@ -31,6 +32,13 @@ class Camera:
         req = urllib.request.Request(self.url, headers=self.headers)
         with urllib.request.urlopen(req, timeout=15) as r:
             return Image.open(io.BytesIO(r.read())).convert("RGB")
+
+    def record(self, seconds):
+        """`seconds` of video as MP4 bytes (H.264, no sound; ~0.85 MB/s at 720p)."""
+        req = urllib.request.Request(f"{self.clip_url}&duration={int(seconds)}",
+                                     headers=self.headers)
+        with urllib.request.urlopen(req, timeout=seconds + 30) as r:
+            return r.read()
 
     def capture(self, seconds, every):
         """A frame every `every` s for `seconds` s."""
