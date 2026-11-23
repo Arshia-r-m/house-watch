@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""house-watch entry point: builds the parts from config and starts them.
+
+Every CHECK_INTERVAL s (while enabled): look through the webcam for
+CAPTURE_SECONDS s, detect people (YOLO26n), alert with a photo and a local-model
+description (Qwen3.5-2B) via Telegram; hourly all-clear when nobody was seen.
+
+  python main.py                     normal service
+  python main.py --once [--describe] one test check, no Telegram; writes DATA_DIR/test.jpg
+"""
+import logging
+import sys
+import threading
+import time
+
+import config
+from camera import Camera
+from core import Watcher
+from describer import Describer
+from detector import PersonDetector
+from imaging import annotate, to_jpeg
+from telegram_api import TelegramAPI
+from telegram_bot import TelegramBot, TelegramNotifier
+
+log = logging.getLogger("house-watch")
+
+
+def test_once(camera, detector, describer, describe):
+    """One check printed to the console, for testing the camera and models."""
+    t0 = time.monotonic()
+    cap = camera.capture(config.CAPTURE_SECONDS, config.FRAME_EVERY)
+    print(f"captured {len(cap.frames)} usable frames, {cap.dark} dark, "
+          f"error={cap.error}, {time.monotonic() - t0:.1f}s")
+    best = None
+    for t, img in cap.frames:
+        t1 = time.monotonic()
+        dets = detector.detect(img)
+        print(f"  {t} {img.size} people={[round(d.score, 2) for d in dets]} "
+              f"{(time.monotonic() - t1) * 1000:.0f} ms")
+        if dets and (best is None or dets[0].score > best[1][0].score):
+            best = (img, dets)
+    if not cap.frames:
+        return
+    img, dets = best or (cap.frames[-1][1], [])
+    (config.DATA_DIR / "test.jpg").write_bytes(to_jpeg(annotate(img, dets)))
+    if describe:
+        t1 = time.monotonic()
+        print("description:", describer.describe(img), f"({time.monotonic() - t1:.0f}s)")
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout,
+                        format="%(asctime)s %(levelname)s %(message)s")
+    camera = Camera(config.GO2RTC_URL, config.GO2RTC_USER, config.GO2RTC_PASSWORD,
+                    config.STREAM, config.DARK_LEVEL)
+    detector = PersonDetector(config.MODEL_XML, config.MIN_CONF)
+    describer = Describer(config.LLM_URL)
+
+    if "--once" in sys.argv:
+        test_once(camera, detector, describer, "--describe" in sys.argv)
+        return
+
+    if not config.TELEGRAM_BOT_TOKEN:
+        # Wait instead of exiting, so Docker doesn't restart us in a tight loop.
+        log.error("TELEGRAM_BOT_TOKEN is not set in ~/Services/house-watch/.env; "
+                  "idle until it is (then run: docker compose up -d)")
+        threading.Event().wait()
+
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    api = TelegramAPI(config.TELEGRAM_BOT_TOKEN)
+    chat = config.TELEGRAM_CHAT_ID
+
+    if not chat:  # setup mode: only answer with the chat id
+        log.info("started in setup mode (no TELEGRAM_CHAT_ID)")
+        TelegramBot(api, chat).poll_forever()
+        return
+
+    watcher = Watcher(
+        camera, detector, describer, TelegramNotifier(api, chat),
+        check_interval=config.CHECK_INTERVAL, capture_seconds=config.CAPTURE_SECONDS,
+        frame_every=config.FRAME_EVERY, summary_interval=config.SUMMARY_INTERVAL,
+        data_dir=config.DATA_DIR, keep_alert_days=config.KEEP_ALERT_DAYS)
+    log.info("started: watching %s, every %ss, chat %s",
+             "ON" if watcher.enabled else "OFF", config.CHECK_INTERVAL, chat)
+    threading.Thread(target=TelegramBot(api, chat, watcher).poll_forever, daemon=True).start()
+    watcher.run_forever()
+
+
+if __name__ == "__main__":
+    main()

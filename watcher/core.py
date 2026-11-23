@@ -1,0 +1,274 @@
+"""The watching logic: when to look, what counts as an alert, what to report.
+
+Knows nothing about Telegram. It reports events to a Notifier (see below) and
+is controlled through enable() / disable() / request_check() / status().
+"""
+import json
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol
+
+from imaging import annotate, to_jpeg
+
+log = logging.getLogger("house-watch")
+
+
+# ---- results and events -----------------------------------------------------
+@dataclass
+class CheckResult:
+    """Outcome of one look through the camera."""
+    at: datetime
+    frames: int = 0                            # usable frames
+    dark: int = 0                              # frames too dark to use
+    error: str | None = None                   # last camera error, if any
+    hits: list = field(default_factory=list)   # [(time, img, [Detection])] frames with people
+    best: tuple | None = None                  # the hit with the most confident person
+
+    @property
+    def outcome(self):
+        """'person', 'clear', 'dark' or 'failed'."""
+        if self.hits:
+            return "person"
+        if self.frames:
+            return "clear"
+        if self.dark and not self.error:
+            return "dark"
+        return "failed"
+
+    @property
+    def confidence(self):
+        return max(d.score for d in self.best[2]) if self.best else 0.0
+
+    def text(self):
+        t = self.at.strftime("%H:%M:%S")
+        return {
+            "person": f"{t}: PERSON seen in {len(self.hits)}/{self.frames} frames "
+                      f"(best {self.confidence:.0%})",
+            "clear": f"{t}: nobody seen ({self.frames} frames)",
+            "dark": f"{t}: too dark to see ({self.dark} dark frames)",
+            "failed": f"{t}: FAILED, {self.error}",
+        }[self.outcome]
+
+
+@dataclass
+class PersonAlert:
+    seen_at: str             # "HH:MM:SS" of the clearest frame
+    photo: bytes             # that frame as JPEG, people boxed
+    people: int              # people in that frame
+    frames_with_people: int
+    frames: int
+    confidence: float        # best person score, 0-1
+
+
+@dataclass
+class Period:
+    """Counters since the last all-clear (or since watching was switched on)."""
+    start: float = field(default_factory=time.time)
+    checks: int = 0
+    people: int = 0
+    dark: int = 0
+    failed: int = 0
+
+
+@dataclass
+class Status:
+    enabled: bool
+    busy: bool                    # a check is running right now
+    last: CheckResult | None
+    next_check_in: int | None     # seconds; None when watching is off
+    period: Period
+    check_interval: int
+    capture_seconds: int
+    summary_interval: int
+
+
+class Notifier(Protocol):
+    """Where the core sends events. Implemented by telegram_bot.TelegramNotifier."""
+
+    def started(self, enabled: bool): ...
+
+    def person_alert(self, alert: PersonAlert):
+        """Send at once. Return a reference that is passed to person_description."""
+
+    def person_description(self, ref, text: str | None, error: str | None): ...
+
+    def all_clear(self, period: Period, end: float): ...
+
+    def camera_failing(self, error: str | None): ...
+
+    def camera_recovered(self): ...
+
+    def manual_result(self, result: CheckResult):
+        """A requested check found nobody, or could not see (a person -> person_alert)."""
+
+
+# ---- one check ----------------------------------------------------------------
+def inspect(camera, detector, seconds, every):
+    """Look for `seconds` s and run the detector on every frame."""
+    cap = camera.capture(seconds, every)
+    r = CheckResult(at=datetime.now(), frames=len(cap.frames), dark=cap.dark, error=cap.error)
+    for t, img in cap.frames:
+        dets = detector.detect(img)
+        if dets:
+            r.hits.append((t, img, dets))
+    if r.hits:
+        r.best = max(r.hits, key=lambda h: max(d.score for d in h[2]))
+    return r
+
+
+# ---- the service ------------------------------------------------------------------
+class Watcher:
+    def __init__(self, camera, detector, describer, notifier, *, check_interval,
+                 capture_seconds, frame_every, summary_interval, data_dir, keep_alert_days):
+        self.camera, self.detector, self.describer = camera, detector, describer
+        self.notifier = notifier
+        self.check_interval = check_interval
+        self.capture_seconds = capture_seconds
+        self.frame_every = frame_every
+        self.summary_interval = summary_interval
+        self.keep_alert_days = keep_alert_days
+        self.state_file = Path(data_dir) / "state.json"
+        self.alert_dir = Path(data_dir) / "alerts"
+
+        self._lock = threading.Lock()          # one check at a time
+        self._check_now = threading.Event()    # set by request_check() and enable()
+        self.enabled = self._load_state().get("enabled", True)
+        self._fail_streak, self._fail_alerted = 0, False
+        self._last = None
+        self._next_at = time.time()
+        self._period = Period()
+
+    # -- controls (called by the bot) --
+    def enable(self):
+        """Start watching and check right away."""
+        self.enabled = True
+        self._save_state()
+        self._period = Period()
+        self._check_now.set()
+
+    def disable(self):
+        """Stop camera checks and all-clear messages until enable()."""
+        self.enabled = False
+        self._save_state()
+
+    def request_check(self):
+        """Check now, even when disabled. False if a check is already running."""
+        if self._lock.locked():
+            return False
+        self._check_now.set()
+        return True
+
+    def status(self):
+        return Status(
+            enabled=self.enabled,
+            busy=self._lock.locked(),
+            last=self._last,
+            next_check_in=max(0, int(self._next_at - time.time())) if self.enabled else None,
+            period=self._period,
+            check_interval=self.check_interval,
+            capture_seconds=self.capture_seconds,
+            summary_interval=self.summary_interval,
+        )
+
+    # -- main loop --
+    def run_forever(self):
+        self._notify("started", self.enabled)
+        while True:
+            manual = self._check_now.wait(max(0.0, self._next_at - time.time()))
+            self._check_now.clear()
+            if manual or self.enabled:
+                try:
+                    self._check(manual)
+                except Exception:  # noqa: BLE001
+                    log.exception("check crashed")
+            if not manual or time.time() >= self._next_at:
+                self._next_at = time.time() + self.check_interval
+            self._maybe_summary()
+            self._prune_alerts()
+
+    # -- internals --
+    def _check(self, manual):
+        with self._lock:
+            r = inspect(self.camera, self.detector, self.capture_seconds, self.frame_every)
+            self._last = r
+            p = self._period
+            p.checks += 1
+            (log.warning if r.outcome == "person" else log.info)("check: %s", r.text())
+
+            if r.outcome in ("dark", "failed"):
+                if r.outcome == "dark":
+                    p.dark += 1
+                    self._fail_streak = 0
+                else:
+                    p.failed += 1
+                    self._fail_streak += 1
+                if self._fail_streak >= 2 and not self._fail_alerted:
+                    self._fail_alerted = True
+                    self._notify("camera_failing", r.error)
+                if manual:
+                    self._notify("manual_result", r)
+                return
+
+            if self._fail_alerted:
+                self._notify("camera_recovered")
+            self._fail_streak, self._fail_alerted = 0, False
+
+            if r.outcome == "clear":
+                if manual:
+                    self._notify("manual_result", r)
+                return
+
+            p.people += 1
+            self._alert(r)
+
+    def _alert(self, r):
+        t, img, dets = r.best
+        marked = annotate(img, dets)
+        self.alert_dir.mkdir(parents=True, exist_ok=True)
+        (self.alert_dir / f"{r.at:%Y-%m-%d_%H%M%S}.jpg").write_bytes(to_jpeg(marked))
+        ref = self._notify("person_alert", PersonAlert(
+            seen_at=t, photo=to_jpeg(marked, 1280), people=len(dets),
+            frames_with_people=len(r.hits), frames=r.frames, confidence=r.confidence))
+        try:
+            text, error = self.describer.describe(img), None
+        except Exception as e:  # noqa: BLE001
+            text, error = None, f"{type(e).__name__}: {e}"
+        log.info("description: %s", text or error)
+        self._notify("person_description", ref, text, error)
+
+    def _maybe_summary(self):
+        p = self._period
+        if time.time() - p.start < self.summary_interval:
+            return
+        if self.enabled and p.people == 0 and p.checks:
+            self._notify("all_clear", p, time.time())
+        self._period = Period()
+
+    def _notify(self, event, *args):
+        """Call the notifier; a broken notifier must never stop the watching."""
+        try:
+            return getattr(self.notifier, event)(*args)
+        except Exception:  # noqa: BLE001
+            log.exception("notifier failed on %s", event)
+            return None
+
+    def _prune_alerts(self):
+        cutoff = time.time() - self.keep_alert_days * 86400
+        for f in self.alert_dir.glob("*.jpg"):
+            if f.stat().st_mtime < cutoff:
+                f.unlink(missing_ok=True)
+
+    def _load_state(self):
+        try:
+            return json.loads(self.state_file.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _save_state(self):
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"enabled": self.enabled}))
+        tmp.replace(self.state_file)
