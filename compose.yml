@@ -1,0 +1,86 @@
+# house-watch: every 5 min look through the webcam (via go2rtc) for 20 s, detect
+# people locally, describe them with a local AI model, report to Telegram.
+# Nothing here listens on a host port. Only the watcher talks to the internet
+# (api.telegram.org); the AI model container has no internet at all.
+name: house-watch
+
+services:
+  # Local vision-language model: llama.cpp's HTTP server running Qwen3.5-2B.
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-b12242   # pinned build (2026-11-10)
+    container_name: house-watch-llm
+    restart: unless-stopped          # start on boot (via docker.service), restart on crash
+    user: "1000:1000"                # run as unico, not root
+    read_only: true                  # container files can't be modified
+    tmpfs: [/tmp]                    # only writable place, in memory
+    cap_drop: [ALL]                  # no special Linux privileges
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOME: /tmp
+    command:
+      - -m
+      - /models/Qwen3.5-2B-Q4_K_M.gguf   # language model, 4-bit
+      - --mmproj
+      - /models/mmproj-F16.gguf          # image encoder ("multimodal projector")
+      - --host
+      - 0.0.0.0                          # reachable inside the private network only (no ports: below)
+      - --port
+      - "8080"
+      - -c
+      - "4096"                           # context size in tokens (default: model's 262144, far too much RAM)
+      - -t
+      - "4"                              # CPU threads (default: all 12); leaves room for bitcoind etc.
+      - --parallel
+      - "1"                              # one request at a time (default: auto/4)
+      - --cache-ram
+      - "0"                              # no prompt cache (default 8192 MiB); each alert is a new image anyway
+      - --sleep-idle-seconds
+      - "120"                            # unload the model 2 min after the last request (default: never)
+      - --no-webui                       # API only, no chat web page
+    volumes:
+      - ./models:/models:ro
+    networks: [internal]
+    mem_limit: 3g                    # hard cap; the model needs ~2.5 GB while active
+    cpus: 4                          # never more than 4 of the 12 CPU threads
+
+  # The watcher: capture, detect, alert, Telegram bot (watcher/watcher.py).
+  watcher:
+    build: ./watcher
+    image: house-watch-watcher:1
+    container_name: house-watch
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file:
+      - path: ../go2rtc/.env         # GO2RTC_PASSWORD (to fetch camera frames)
+        required: true
+      - path: .env                   # TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (you create this)
+        required: false
+    environment:
+      HOME: /tmp
+      GO2RTC_URL: http://go2rtc:1984 # go2rtc's API, over the go2rtc_default network
+      LLM_URL: http://llm:8080       # the llm service above, over the internal network
+      CHECK_INTERVAL: "300"          # seconds between checks
+      CAPTURE_SECONDS: "20"          # seconds of looking per check
+      FRAME_EVERY: "2"               # seconds between frames (=> ~10 frames per check)
+      SUMMARY_INTERVAL: "3600"       # all-clear message period when nobody was seen
+      MIN_CONF: "0.5"                # detector confidence needed to count as a person
+    volumes:
+      - ./models:/models:ro          # the YOLO26n detector
+      - ./data:/data                 # state.json (on/off) + alerts/*.jpg (kept 30 days)
+      - /etc/localtime:/etc/localtime:ro   # same time zone as the host in messages
+    networks: [internal, egress, go2rtc]
+    mem_limit: 768m
+    cpus: 2
+    depends_on: [llm]
+
+networks:
+  internal:
+    internal: true                   # no route to the internet: watcher <-> llm only
+  egress: {}                         # normal network with internet, for Telegram
+  go2rtc:
+    external: true
+    name: go2rtc_default             # existing network of the go2rtc container
