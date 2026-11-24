@@ -1,0 +1,13 @@
+# Checks GitHub for a new commit on main every 5 minutes.
+# Runs after boot too, because lingering is enabled for unico.
+[Unit]
+Description=Check house-watch main for new commits every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+# Runs one "deploy if main moved" check. Started by house-watch-deploy.timer.
+# systemd *user* unit (no root): lives in ~/.config/systemd/user/ once installed,
+# runs as unico (member of the docker group). Logs go to the user journal:
+#   journalctl --user -u house-watch-deploy
+[Unit]
+Description=Deploy house-watch if origin/main moved
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/Services/house-watch/deploy/deploy.sh --if-changed
+# A build + tests + health wait can take a few minutes; never hang forever.
+TimeoutStartSec=20min
+Nice=10
