@@ -68,7 +68,7 @@ def main():
     camera = Camera(config.GO2RTC_URL, config.GO2RTC_USER, config.GO2RTC_PASSWORD,
                     config.STREAM, config.DARK_LEVEL)
     detector = PersonDetector(config.MODEL_XML, config.MIN_CONF, config.DETECTOR_THREADS)
-    describer = Describer(config.LLM_URL) if config.DESCRIBE else None
+    describer = Describer(config.LLM_URL, extra_body=config.LLM_EXTRA_BODY) if config.DESCRIBE else None
 
     if "--once" in sys.argv:
         test_once(camera, detector, describer, "--describe" in sys.argv)

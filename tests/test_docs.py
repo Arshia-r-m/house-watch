@@ -56,6 +56,8 @@ class SettingsDocsTests(unittest.TestCase):
             default = m.group(1) if m else None
             m = re.search(r'_flag\(\s*"%s",\s*(True|False)\)' % name, self.source)
             default = default or (m.group(1).lower() if m else None)
+            if default is not None and hasattr(config, default):
+                default = getattr(config, default)  # the code refers to a module constant
             if default is not None and default != value:
                 mismatches.append(f"{name}: template says {value!r}, code defaults to {default!r}")
         self.assertEqual(mismatches, [])
