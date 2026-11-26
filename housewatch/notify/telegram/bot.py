@@ -14,8 +14,8 @@ import threading
 import time
 from datetime import datetime
 
-from members import Person
-from telegram_api import TelegramAuthError
+from housewatch.members import Person
+from housewatch.notify.telegram.api import TelegramAuthError
 
 log = logging.getLogger("house-watch")
 

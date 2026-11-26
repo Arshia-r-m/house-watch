@@ -1,7 +1,9 @@
 """The watching logic: when to look, what counts as an alert, what to report.
 
-Knows nothing about Telegram. It reports events to a Notifier (see below) and
-is controlled through enable() / disable() / request_check() / status().
+Knows nothing about Telegram, or about where frames come from. It reports
+events to a Notifier and talks to a Camera, a Detector and a Describer, all
+four being protocols (see protocols.py). It is controlled through enable() /
+disable() / request_check() / status().
 """
 import json
 import logging
@@ -10,9 +12,9 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
 
-from imaging import annotate, to_jpeg
+from housewatch.core.protocols import Camera, Describer, Detector, Notifier
+from housewatch.imaging import annotate, to_jpeg
 
 log = logging.getLogger("house-watch")
 
@@ -91,35 +93,8 @@ class Status:
     summary_interval: int
 
 
-class Notifier(Protocol):
-    """Where the core sends events. Implemented by telegram_bot.TelegramNotifier.
-
-    `by` is whatever the controller passed to enable/disable/request_check
-    (for Telegram: a members.Person). The core only ever uses str(by).
-    """
-
-    def started(self, enabled: bool): ...
-
-    def watching_changed(self, enabled: bool, by): ...
-
-    def person_alert(self, alert: PersonAlert):
-        """Send at once. Return a reference that is passed to person_description."""
-
-    def person_description(self, ref, text: str | None, error: str | None): ...
-
-    def all_clear(self, period: Period, end: float): ...
-
-    def camera_failing(self, error: str | None): ...
-
-    def camera_recovered(self): ...
-
-    def manual_result(self, result: CheckResult, by):
-        """Result of a requested check, with result.video when recording worked.
-        (If a person was found, person_alert has already gone to everyone.)"""
-
-
 # ---- one check ----------------------------------------------------------------
-def inspect(camera, detector, seconds, every, record=False):
+def inspect(camera: Camera, detector: Detector, seconds, every, record=False):
     """Look for `seconds` s and run the detector on every frame.
     With `record`, also record the same `seconds` as video, in parallel."""
     clip = {}
@@ -149,10 +124,12 @@ def inspect(camera, detector, seconds, every, record=False):
 
 # ---- the service ------------------------------------------------------------------
 class Watcher:
-    def __init__(self, camera, detector, describer, notifier, *, check_interval,
-                 capture_seconds, frame_every, summary_interval, data_dir, keep_alert_days,
+    def __init__(self, camera: Camera, detector: Detector, describer: Describer | None,
+                 notifier: Notifier, *, check_interval: int, capture_seconds: int,
+                 frame_every: float, summary_interval: int, data_dir, keep_alert_days: int,
                  on_loop=None):
-        """`on_loop`: called at the top of every run_forever() iteration (heartbeat)."""
+        """`describer` may be None: alerts are then sent without a description.
+        `on_loop`: called at the top of every run_forever() iteration (heartbeat)."""
         self.camera, self.detector, self.describer = camera, detector, describer
         self.notifier = notifier
         self.check_interval = check_interval
@@ -202,7 +179,7 @@ class Watcher:
         self._check_now.set()
         return True
 
-    def status(self):
+    def status(self) -> Status:
         return Status(
             enabled=self.enabled,
             changed_by=self.changed_by,

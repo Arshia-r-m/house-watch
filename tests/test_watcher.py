@@ -1,8 +1,9 @@
 """Tests for core + Telegram bot logic, with fake camera/detector/model/Telegram.
 
-No camera, model files or network needed. Run (from the repo root):
-  docker run --rm --network none -e PYTHONPATH=/app -v ./tests:/tests \
-    house-watch-watcher:1 python -m unittest discover -s /tests -v
+No camera, model files or network needed. With Docker, from the repository root:
+  docker build -t house-watch-watcher . && docker run --rm --network none \
+    -v ./tests:/tests:ro house-watch-watcher python -m unittest discover -s /tests
+Without Docker: pip install numpy pillow, then python -m unittest discover -s tests
 """
 import json
 import logging
@@ -14,12 +15,12 @@ from unittest import mock
 
 from PIL import Image
 
-from camera import Capture
-from core import Period, Watcher
-from detector import Detection
-from members import MemberStore
-from telegram_api import TelegramAuthError
-from telegram_bot import TelegramBot, TelegramNotifier
+from housewatch.camera import Capture
+from housewatch.core import Period, Watcher
+from housewatch.detect import Detection
+from housewatch.members import MemberStore
+from housewatch.notify.telegram import TelegramAuthError
+from housewatch.notify.telegram import TelegramBot, TelegramNotifier
 
 ADMIN, SARA, BOB, EVE = "1", "2", "3", "666"
 EMPTY = Image.new("RGB", (64, 48), (128, 128, 128))
@@ -468,7 +469,7 @@ class RejectedTokenTests(Base):
         def stop_polling():   # reached when the second poll starts
             raise KeyboardInterrupt
 
-        with mock.patch("telegram_bot.time.sleep"), self.assertRaises(KeyboardInterrupt):
+        with mock.patch("housewatch.notify.telegram.bot.time.sleep"), self.assertRaises(KeyboardInterrupt):
             TelegramBot(Flaky(), on_poll=stop_polling).poll_forever()
         self.assertEqual(self.api.take(), [])
 

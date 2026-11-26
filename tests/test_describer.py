@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest import mock
 
-from describer import Describer
+from housewatch.describe import Describer
 from PIL import Image
 
 EMPTY = Image.new("RGB", (64, 48), (128, 128, 128))

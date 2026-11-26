@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-import heartbeat
+from housewatch import heartbeat
 
 
 class HeartbeatTests(unittest.TestCase):
