@@ -64,7 +64,7 @@ def main():
         idle("STREAM is not set in .env (the name of the go2rtc stream to look through)")
     camera = Camera(config.GO2RTC_URL, config.GO2RTC_USER, config.GO2RTC_PASSWORD,
                     config.STREAM, config.DARK_LEVEL)
-    detector = PersonDetector(config.MODEL_XML, config.MIN_CONF)
+    detector = PersonDetector(config.MODEL_XML, config.MIN_CONF, config.DETECTOR_THREADS)
     describer = Describer(config.LLM_URL)
 
     if "--once" in sys.argv:

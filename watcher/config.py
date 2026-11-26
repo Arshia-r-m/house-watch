@@ -14,6 +14,7 @@ LLM_URL = os.environ.get("LLM_URL", "http://llm:8080")
 # person detector
 MODEL_XML = os.environ.get("MODEL_XML", "/models/yolo26n_openvino_model/yolo26n.xml")
 MIN_CONF = float(os.environ.get("MIN_CONF", "0.5"))                # person confidence
+DETECTOR_THREADS = int(os.environ.get("DETECTOR_THREADS", "2"))    # CPU threads per detection
 
 # schedule
 CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "300"))      # s between checks
