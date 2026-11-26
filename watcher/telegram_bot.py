@@ -125,9 +125,11 @@ class TelegramNotifier:
 
 
 class TelegramBot:
-    def __init__(self, api, members=None, watcher=None, notifier=None):
-        """members=None means setup mode: only tell people their chat id."""
+    def __init__(self, api, members=None, watcher=None, notifier=None, on_poll=None):
+        """members=None means setup mode: only tell people their chat id.
+        `on_poll` is called before every poll (heartbeat)."""
         self.api, self.members, self.watcher, self.notifier = api, members, watcher, notifier
+        self._on_poll = on_poll
 
     def setup_menu(self):
         """The "/" command menu: member commands for all, plus /members for the admin."""
@@ -140,6 +142,8 @@ class TelegramBot:
     def poll_forever(self):
         offset = None
         while True:
+            if self._on_poll:
+                self._on_poll()
             try:
                 for u in self.api.updates(offset):
                     offset = u["update_id"] + 1

@@ -149,7 +149,9 @@ def inspect(camera, detector, seconds, every, record=False):
 # ---- the service ------------------------------------------------------------------
 class Watcher:
     def __init__(self, camera, detector, describer, notifier, *, check_interval,
-                 capture_seconds, frame_every, summary_interval, data_dir, keep_alert_days):
+                 capture_seconds, frame_every, summary_interval, data_dir, keep_alert_days,
+                 on_loop=None):
+        """`on_loop`: called at the top of every run_forever() iteration (heartbeat)."""
         self.camera, self.detector, self.describer = camera, detector, describer
         self.notifier = notifier
         self.check_interval = check_interval
@@ -157,6 +159,7 @@ class Watcher:
         self.frame_every = frame_every
         self.summary_interval = summary_interval
         self.keep_alert_days = keep_alert_days
+        self._on_loop = on_loop
         self.state_file = Path(data_dir) / "state.json"
         self.alert_dir = Path(data_dir) / "alerts"
 
@@ -218,6 +221,8 @@ class Watcher:
         while True:
             manual = self._check_now.wait(max(0.0, self._next_at - time.time()))
             self._check_now.clear()
+            if self._on_loop:
+                self._on_loop()
             by, self._manual_by = self._manual_by, None
             record, self._record_next = self._record_next, False
             if manual or self.enabled:
