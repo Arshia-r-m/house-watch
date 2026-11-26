@@ -1,0 +1,15 @@
+app:
+  modules: [api, exec, ffmpeg, mjpeg, mp4, rtsp]
+
+api:
+  listen: ":1984"
+  username: ${GO2RTC_USER}
+  password: ${GO2RTC_PASSWORD}
+  local_auth: true
+  allow_paths: [/api/frame.jpeg, /api/stream.mp4]
+
+exec:
+  allow_paths: [ffmpeg]
+
+streams:
+  webcam: ffmpeg:device?video=/dev/video0&input_format=mjpeg&video_size=1280x720#video=h264

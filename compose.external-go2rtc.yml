@@ -1,0 +1,9 @@
+services:
+  watcher:
+    networks:
+      external-go2rtc: {}
+
+networks:
+  external-go2rtc:
+    external: true
+    name: ${GO2RTC_NETWORK:-go2rtc_default}

@@ -12,6 +12,25 @@
 name: house-watch
 
 services:
+  go2rtc:
+    profiles: [go2rtc]
+    image: alexxit/go2rtc:1.9.14
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    group_add: ["${CAMERA_GID:-44}"]
+    devices: ["${CAMERA_DEVICE:-/dev/video0}:/dev/video0"]
+    environment:
+      HOME: /tmp
+      GO2RTC_USER: ${GO2RTC_USER:-}
+      GO2RTC_PASSWORD: ${GO2RTC_PASSWORD:-}
+    volumes:
+      - ./deploy/go2rtc.yaml:/config/go2rtc.yaml:ro
+    networks: [camera]
+
   # Local vision-language model: llama.cpp's HTTP server running Qwen3.5-2B.
   llm:
     profiles: [llm]                # started only with COMPOSE_PROFILES=llm in .env
@@ -66,8 +85,6 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     env_file:
-      - path: ../go2rtc/.env         # GO2RTC_PASSWORD (to fetch camera frames)
-        required: true
       - path: .env                   # TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (you create this)
         required: false
     # Every other setting comes from .env through env_file; the code holds the defaults.
@@ -79,13 +96,13 @@ services:
       - ./models:/models:ro          # the YOLO26n detector
       - ./data:/data                 # state.json (on/off) + alerts/*.jpg (kept 30 days)
     # "unhealthy" when the watcher is up but not working: no bot token, or the check loop
-    # stopped. The code touches /tmp/heartbeat on every loop; see watcher/heartbeat.py.
+    # stopped. See housewatch/heartbeat.py.
     healthcheck:
       test: ["CMD", "python", "-m", "housewatch.heartbeat"]
       interval: 60s
       retries: 3                      # 3 missed checks in a row, so a long check is not a false alarm
       start_period: 120s
-    networks: [internal, egress, go2rtc]
+    networks: [internal, egress, camera]
     mem_limit: ${WATCHER_MEM:-768m}
     cpus: ${WATCHER_CPUS:-2}
 
@@ -93,6 +110,5 @@ networks:
   internal:
     internal: true                   # no route to the internet: watcher <-> llm only
   egress: {}                         # normal network with internet, for Telegram
-  go2rtc:
-    external: true
-    name: go2rtc_default             # existing network of the go2rtc container
+  camera:
+    internal: true
