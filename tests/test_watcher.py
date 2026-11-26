@@ -165,6 +165,11 @@ class Base(unittest.TestCase):
 
 
 class CoreTests(Base):
+    def test_named_camera_appears_in_shared_alert(self):
+        self.cam.mode = "person"
+        self.make_watcher(camera_name="Front door")._check(False)
+        self.assertIn("(Front door)", self.api.take()[0]["text"])
+
     def test_cooldown_suppresses_broadcast_not_manual_result_or_archive(self):
         self.cam.mode = "person"
         watcher = self.make_watcher(alert_cooldown=600)

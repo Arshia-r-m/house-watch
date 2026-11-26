@@ -27,6 +27,7 @@ class Settings:
     go2rtc_password: str = ""
     stream: str = ""                         # the go2rtc stream to look through (required)
     camera_source: str = ""                  # optional HTTP snapshot or file URI
+    camera_name: str = ""                    # label for alerts from this instance
     dark_level: float = 12.0                 # mean brightness (0-255) below which a frame is skipped
     detect_stale_frames: bool = False         # flag exact repeats from live sources, not fixtures
 

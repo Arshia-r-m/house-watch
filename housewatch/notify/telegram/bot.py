@@ -65,7 +65,8 @@ class TelegramNotifier:
 
     def person_alert(self, a):
         """Photo to everyone; uploaded once, then re-sent by Telegram file_id."""
-        caption = (f"🚨 Person detected at {a.seen_at}\n"
+        location = f" ({a.camera_name})" if a.camera_name else ""
+        caption = (f"🚨 Person detected{location} at {a.seen_at}\n"
                    f"{a.people} person(s) in the clearest frame; seen in "
                    f"{a.frames_with_people} of {a.frames} frames (confidence {a.confidence:.0%}).")
         if a.described and self.outbox is None:
