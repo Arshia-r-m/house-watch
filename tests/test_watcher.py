@@ -413,5 +413,15 @@ class CheckVideoTests(Base):
         self.assertTrue(out[0]["filename"].endswith(".mp4"))
 
 
+class SetupModeTests(unittest.TestCase):
+    def test_setup_mode_tells_chat_id_without_a_machine_specific_path(self):
+        api = FakeAPI()
+        TelegramBot(api).handle_message(msg("42", "/start"))
+        text = api.take()[0]["text"]
+        self.assertIn("Your chat id is 42", text)
+        self.assertIn("TELEGRAM_CHAT_ID=", text)
+        self.assertNotIn("~/", text, "the reply must not contain the author's home path")
+
+
 if __name__ == "__main__":
     unittest.main()

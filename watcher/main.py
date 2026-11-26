@@ -63,8 +63,8 @@ def main():
 
     if not config.TELEGRAM_BOT_TOKEN:
         # Wait instead of exiting, so Docker doesn't restart us in a tight loop.
-        log.error("TELEGRAM_BOT_TOKEN is not set in ~/Services/house-watch/.env; "
-                  "idle until it is (then run: docker compose up -d)")
+        log.error("TELEGRAM_BOT_TOKEN is not set in .env in the project folder "
+                  "(start from .env.example); idle until it is (then run: docker compose up -d)")
         threading.Event().wait()
 
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
