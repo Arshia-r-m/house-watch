@@ -18,7 +18,7 @@ from PIL import Image
 from housewatch.camera import Capture
 from housewatch.core import Period, Watcher
 from housewatch.detect import Detection
-from housewatch.members import MemberStore
+from housewatch.members import MembershipError, MemberStore
 from housewatch.notify.telegram import TelegramAuthError
 from housewatch.notify.telegram import TelegramBot, TelegramNotifier
 
@@ -165,6 +165,14 @@ class Base(unittest.TestCase):
 
 
 class CoreTests(Base):
+    def test_corrupt_state_does_not_turn_the_camera_on(self):
+        for payload in ("[]", "{bad", '{"enabled": "false"}'):
+            with self.subTest(payload=payload):
+                path = self.data / "state.json"
+                path.write_text(payload)
+                self.assertFalse(self.make_watcher().enabled)
+                self.assertEqual(path.read_text(), payload)
+
     def test_scheduled_check_nobody_is_silent(self):
         self.w._check(manual=False)
         self.assertEqual(self.api.take(), [])
@@ -243,6 +251,20 @@ class CoreTests(Base):
 
 
 class JoinTests(Base):
+    def test_extra_member_fields_are_tolerated(self):
+        path = self.data / "members-demo.json"
+        path.write_text('{"members":{"2":{"chat_id":"2","name":"Sara","note":"extra"}}}')
+        self.assertEqual(MemberStore(path, ADMIN).role("2"), "member")
+
+    def test_invalid_members_store_is_not_reset(self):
+        path = self.data / "members-demo.json"
+        for payload in ("[]", "{bad", '{"members":{"2":{"chat_id":"3","name":"Sara"}}}'):
+            with self.subTest(payload=payload):
+                path.write_text(payload)
+                with self.assertRaises(MembershipError):
+                    MemberStore(path, ADMIN)
+                self.assertEqual(path.read_text(), payload)
+
     def test_stranger_request_goes_to_admin_with_buttons(self):
         out = self.say(SARA, "/start")
         self.assertIn("sent to the admin", self.to(out, SARA)[0]["text"])

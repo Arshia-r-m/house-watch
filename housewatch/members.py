@@ -48,10 +48,28 @@ class MemberStore:
         self._lock = threading.Lock()
         try:
             data = json.loads(self.path.read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
             data = {}
-        self._groups = {g: {cid: Person(**p) for cid, p in data.get(g, {}).items()}
-                        for g in self.GROUPS}
+        except (OSError, ValueError) as error:
+            raise MembershipError("Cannot read members.json; restore or move it aside before starting") from error
+        try:
+            if not isinstance(data, dict):
+                raise ValueError
+            self._groups = {group: self._load_group(data.get(group, {})) for group in self.GROUPS}
+        except (AttributeError, TypeError, ValueError):
+            raise MembershipError("Invalid members.json; restore or move it aside before starting") from None
+
+    @staticmethod
+    def _load_group(group):
+        result = {}
+        for cid, entry in group.items():
+            if not isinstance(entry, dict) or entry.get("chat_id") != cid:
+                raise ValueError
+            values = {key: entry.get(key, "") for key in ("name", "username", "since")}
+            if not values["name"] or not all(isinstance(value, str) for value in values.values()):
+                raise ValueError
+            result[cid] = Person(cid, **values)
+        return result
 
     def role(self, chat_id):
         """'admin', 'member', 'pending', 'blocked' or None (stranger)."""
@@ -113,3 +131,7 @@ class MemberStore:
         tmp.write_text(json.dumps({g: {cid: asdict(p) for cid, p in grp.items()}
                                    for g, grp in self._groups.items()}, indent=2))
         tmp.replace(self.path)
+
+
+class MembershipError(RuntimeError):
+    """A bad store must not silently reset permissions or overwrite the original."""

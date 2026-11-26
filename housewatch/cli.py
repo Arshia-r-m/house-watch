@@ -23,7 +23,7 @@ from housewatch.describe import Describer
 from housewatch.detect import PersonDetector
 from housewatch.doctor import run_doctor
 from housewatch.imaging import annotate, to_jpeg
-from housewatch.members import MemberStore
+from housewatch.members import MembershipError, MemberStore
 from housewatch.notify.telegram import (TelegramAPI, TelegramAuthError, TelegramBot,
                                          TelegramError, TelegramNotifier)
 
@@ -110,7 +110,11 @@ def serve(settings: Settings, parts):
         TelegramBot(api, on_poll=beat.touch, on_auth_error=beat.fail).poll_forever()
         return
 
-    members = MemberStore(settings.data_dir / "members.json", admin_id=chat)
+    try:
+        members = MemberStore(settings.data_dir / "members.json", admin_id=chat)
+    except MembershipError as error:
+        idle(str(error))
+        return
     notifier = TelegramNotifier(api, members)
     watcher = Watcher(
         camera, detector, describer, notifier,
