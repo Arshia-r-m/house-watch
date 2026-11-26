@@ -57,6 +57,12 @@ docker compose -f compose.yml -f compose.external-go2rtc.yml up -d watcher
 Set `GO2RTC_NETWORK` if its name is not `go2rtc_default`. Reuse the same
 `-f` flags for commands such as `logs` and `run --rm watcher … --doctor`.
 
+For a network snapshot endpoint, set `CAMERA_SOURCE` to its HTTP(S) JPEG or
+PNG URL. For a local demo, place an image at `data/demo.jpg` and set
+`CAMERA_SOURCE=file:///data/demo.jpg`. Both bypass go2rtc and only support
+snapshots, not `/check` clips. For RTSP, configure a named source in your
+go2rtc deployment, then point the watcher at that stream.
+
 ### Optional descriptions
 
 Run `sh scripts/download-models.sh --with-llm`. Set `DESCRIBE=true` and add

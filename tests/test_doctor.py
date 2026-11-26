@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from housewatch.config import Settings
+from housewatch.camera.camera import build_camera
 from housewatch.doctor import run_doctor
 
 
@@ -14,7 +15,7 @@ class DoctorTests(unittest.TestCase):
         detector = Mock()
         with tempfile.TemporaryDirectory() as path, redirect_stdout(io.StringIO()) as report:
             result = run_doctor(Settings(data_dir=Path(path), describe=False),
-                                camera_factory=Mock(), detector_factory=detector,
+                                camera_factory=build_camera, detector_factory=detector,
                                 telegram_factory=Mock())
         self.assertEqual(result, 1)
         for line in ("OK   storage", "OK   detector", "FAIL camera", "FAIL Telegram",

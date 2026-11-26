@@ -23,6 +23,7 @@ class Settings:
     go2rtc_user: str = ""                    # empty when go2rtc asks for no user
     go2rtc_password: str = ""
     stream: str = ""                         # the go2rtc stream to look through (required)
+    camera_source: str = ""                  # optional HTTP snapshot or file URI
     dark_level: float = 12.0                 # mean brightness (0-255) below which a frame is skipped
 
     # person detector
