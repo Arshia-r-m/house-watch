@@ -38,7 +38,7 @@ class Settings:
 
     # description: a local vision-language model behind an OpenAI-style API
     llm_url: str = "http://llm:8080"
-    describe: bool = True                    # describe the person in alert photos
+    describe: bool = False                   # opt in to describing the person in alert photos
     llm_extra_body: dict = field(default_factory=lambda: dict(DEFAULT_EXTRA_BODY))
 
     # schedule

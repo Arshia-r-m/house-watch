@@ -1,8 +1,8 @@
 """house-watch entry point: builds the parts from the settings and starts them.
 
 Every CHECK_INTERVAL s (while enabled): look through the webcam for
-CAPTURE_SECONDS s, detect people (YOLO26n), alert with a photo and (unless
-DESCRIBE=false) a local-model description via Telegram; an all-clear message
+CAPTURE_SECONDS s, detect people (YOLO26n), alert with a photo and (if
+DESCRIBE=true) a local-model description via Telegram; a summary
 every SUMMARY_INTERVAL s when nobody was seen.
 
     python -m housewatch                      the normal service
