@@ -4,9 +4,9 @@ from pathlib import Path
 
 # go2rtc (the camera)
 GO2RTC_URL = os.environ.get("GO2RTC_URL", "http://go2rtc:1984")
-GO2RTC_USER = os.environ.get("GO2RTC_USER", "unico")
+GO2RTC_USER = os.environ.get("GO2RTC_USER", "")       # empty when go2rtc asks for no user
 GO2RTC_PASSWORD = os.environ.get("GO2RTC_PASSWORD", "")
-STREAM = os.environ.get("STREAM", "laptop")
+STREAM = os.environ.get("STREAM", "")                 # the go2rtc stream to look through
 
 # local vision-language model (llama.cpp server)
 LLM_URL = os.environ.get("LLM_URL", "http://llm:8080")
