@@ -10,7 +10,7 @@ services:
     image: ghcr.io/ggml-org/llama.cpp:server-b12242   # pinned build (2026-11-10)
     container_name: house-watch-llm
     restart: unless-stopped          # start on boot (via docker.service), restart on crash
-    user: "1000:1000"                # run as unico, not root
+    user: "1000:1000"                # run as an unprivileged user, not root
     read_only: true                  # container files can't be modified
     tmpfs: [/tmp]                    # only writable place, in memory
     cap_drop: [ALL]                  # no special Linux privileges
@@ -29,7 +29,7 @@ services:
       - -c
       - "4096"                           # context size in tokens (default: model's 262144, far too much RAM)
       - -t
-      - "4"                              # CPU threads (default: all 12); leaves room for bitcoind etc.
+      - "4"                              # CPU threads (default: all cores); leaves room for other services
       - --parallel
       - "1"                              # one request at a time (default: auto/4)
       - --cache-ram
@@ -41,9 +41,9 @@ services:
       - ./models:/models:ro
     networks: [internal]
     mem_limit: 3g                    # hard cap; the model needs ~2.5 GB while active
-    cpus: 4                          # never more than 4 of the 12 CPU threads
+    cpus: 4                          # never more than 4 CPU cores
 
-  # The watcher: capture, detect, alert, Telegram bot (watcher/watcher.py).
+  # The watcher: capture, detect, alert, Telegram bot (watcher/*.py, entry point main.py).
   watcher:
     build: ./watcher
     image: house-watch-watcher:1
