@@ -50,9 +50,18 @@ def test_once(camera, detector, describer, describe):
         print("description:", describer.describe(img), f"({time.monotonic() - t1:.0f}s)")
 
 
+def idle(reason):
+    """Log why the watcher cannot work, then wait instead of exiting (Docker would
+    restart us in a tight loop). No heartbeat meanwhile: the healthcheck turns unhealthy."""
+    log.error("%s; fix .env and run: docker compose up -d", reason)
+    threading.Event().wait()
+
+
 def main():
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(message)s")
+    if not config.STREAM and "--once" not in sys.argv:
+        idle("STREAM is not set in .env (the name of the go2rtc stream to look through)")
     camera = Camera(config.GO2RTC_URL, config.GO2RTC_USER, config.GO2RTC_PASSWORD,
                     config.STREAM, config.DARK_LEVEL)
     detector = PersonDetector(config.MODEL_XML, config.MIN_CONF)
@@ -63,10 +72,7 @@ def main():
         return
 
     if not config.TELEGRAM_BOT_TOKEN:
-        # Wait instead of exiting, so Docker doesn't restart us in a tight loop.
-        log.error("TELEGRAM_BOT_TOKEN is not set in .env in the project folder "
-                  "(start from .env.example); idle until it is (then run: docker compose up -d)")
-        threading.Event().wait()
+        idle("TELEGRAM_BOT_TOKEN is not set in .env in the project folder (start from .env.example)")
 
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     api = TelegramAPI(config.TELEGRAM_BOT_TOKEN)

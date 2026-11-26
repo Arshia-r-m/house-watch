@@ -64,16 +64,11 @@ services:
         required: true
       - path: .env                   # TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (you create this)
         required: false
+    # Every other setting comes from .env through env_file; the code holds the defaults.
+    # All settings are described in .env.example.
     environment:
       HOME: /tmp
       TZ: ${TZ:-UTC}                 # time zone for the times in messages (TZ in .env)
-      GO2RTC_URL: http://go2rtc:1984 # go2rtc's API, over the go2rtc_default network
-      LLM_URL: http://llm:8080       # the llm service above, over the internal network
-      CHECK_INTERVAL: "300"          # seconds between checks
-      CAPTURE_SECONDS: "20"          # seconds of looking per check
-      FRAME_EVERY: "2"               # seconds between frames (=> ~10 frames per check)
-      SUMMARY_INTERVAL: "3600"       # all-clear message period when nobody was seen
-      MIN_CONF: "0.5"                # detector confidence needed to count as a person
     volumes:
       - ./models:/models:ro          # the YOLO26n detector
       - ./data:/data                 # state.json (on/off) + alerts/*.jpg (kept 30 days)
