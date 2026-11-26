@@ -10,7 +10,10 @@ services:
     image: ghcr.io/ggml-org/llama.cpp:server-b12242   # pinned build (2026-11-10)
     container_name: house-watch-llm
     restart: unless-stopped          # start on boot (via docker.service), restart on crash
-    user: "1000:1000"                # run as an unprivileged user, not root
+    # Unprivileged user, so container files can't be modified. The watcher must be able to
+    # write ./data, which belongs to whoever runs Compose: set PUID and PGID in .env
+    # (`id -u`, `id -g`). Both default to 1000, the first regular user on most Linux systems.
+    user: "${PUID:-1000}:${PGID:-1000}"
     read_only: true                  # container files can't be modified
     tmpfs: [/tmp]                    # only writable place, in memory
     cap_drop: [ALL]                  # no special Linux privileges
@@ -49,7 +52,7 @@ services:
     image: house-watch-watcher:1
     container_name: house-watch
     restart: unless-stopped
-    user: "1000:1000"
+    user: "${PUID:-1000}:${PGID:-1000}"   # see the llm service
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
