@@ -2,14 +2,16 @@
 # people locally, describe them with a local AI model, report to Telegram.
 # Nothing here listens on a host port. Only the watcher talks to the internet
 # (api.telegram.org); the AI model container has no internet at all.
+# Needs Docker Compose v2.24 or newer (`docker compose version`): the env_file
+# "path:" / "required:" syntax was added in that release.
 name: house-watch
 
 services:
   # Local vision-language model: llama.cpp's HTTP server running Qwen3.5-2B.
   llm:
     image: ghcr.io/ggml-org/llama.cpp:server-b12242   # pinned build (2026-11-10)
-    container_name: house-watch-llm
     restart: unless-stopped          # start on boot (via docker.service), restart on crash
+    init: true                       # a tiny init as PID 1: reaps children, forwards docker stop
     # Unprivileged user, so container files can't be modified. The watcher must be able to
     # write ./data, which belongs to whoever runs Compose: set PUID and PGID in .env
     # (`id -u`, `id -g`). Both default to 1000, the first regular user on most Linux systems.
@@ -50,8 +52,8 @@ services:
   watcher:
     build: ./watcher
     image: house-watch-watcher:1
-    container_name: house-watch
     restart: unless-stopped
+    init: true                       # see the llm service: without it `docker stop` waits 10 s
     user: "${PUID:-1000}:${PGID:-1000}"   # see the llm service
     read_only: true
     tmpfs: [/tmp]
@@ -64,6 +66,7 @@ services:
         required: false
     environment:
       HOME: /tmp
+      TZ: ${TZ:-UTC}                 # time zone for the times in messages (TZ in .env)
       GO2RTC_URL: http://go2rtc:1984 # go2rtc's API, over the go2rtc_default network
       LLM_URL: http://llm:8080       # the llm service above, over the internal network
       CHECK_INTERVAL: "300"          # seconds between checks
@@ -74,7 +77,13 @@ services:
     volumes:
       - ./models:/models:ro          # the YOLO26n detector
       - ./data:/data                 # state.json (on/off) + alerts/*.jpg (kept 30 days)
-      - /etc/localtime:/etc/localtime:ro   # same time zone as the host in messages
+    # "unhealthy" when the watcher is up but not working: no bot token, or the check loop
+    # stopped. The code touches /tmp/heartbeat on every loop; see watcher/heartbeat.py.
+    healthcheck:
+      test: ["CMD", "python", "/app/heartbeat.py"]
+      interval: 60s
+      retries: 3                      # 3 missed checks in a row, so a long check is not a false alarm
+      start_period: 120s
     networks: [internal, egress, go2rtc]
     mem_limit: 768m
     cpus: 2
