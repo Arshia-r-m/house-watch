@@ -53,6 +53,7 @@ class Settings:
     # Telegram
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""               # the admin's chat; empty = setup mode
+    telegram_photo_outbox: bool = False       # queue photos on disk for retry
 
 
 class SettingsError(Exception):

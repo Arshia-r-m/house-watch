@@ -44,12 +44,14 @@ class TelegramAPI:
                 error = {}
             desc = error.get("description", "")
             if e.code == 401:
-                raise TelegramAuthError(method, f"HTTP 401 {desc}") from None
+                raise TelegramAuthError(method, f"HTTP 401 {desc}", code=401) from None
             retry = (error.get("parameters") or {}).get("retry_after")
             raise TelegramError(method, f"HTTP {e.code} {desc}", code=e.code,
                                 retry_after=retry) from None
         except urllib.error.URLError as e:
             raise TelegramError(method, str(e.reason)) from None
+        except OSError:
+            raise TelegramError(method, "connection interrupted or timed out") from None
 
     def get_me(self):
         """The bot's own account; also proves the token works."""

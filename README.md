@@ -81,6 +81,13 @@ does not remove copies already sent to Telegram. Keep `.env`, configuration
 containing credentials, and `data/` private. Use the camera only where you
 have permission to record, and do not expose the go2rtc API publicly.
 
+If `TELEGRAM_PHOTO_OUTBOX=true`, pending person-alert photos are also stored
+in `data/telegram-outbox.db` and retried for up to one hour while the service
+is running. Descriptions and clips are not queued. A timed-out delivery may
+be duplicated if Telegram accepted it before the connection dropped. If
+disabling this option permanently, stop the watcher and remove that database
+yourself if you want to delete its pending photos.
+
 ## Development
 
 From the project root, install numpy and Pillow into a Python environment
