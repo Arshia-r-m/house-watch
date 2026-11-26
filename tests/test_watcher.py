@@ -135,10 +135,10 @@ class Base(unittest.TestCase):
         logging.disable(logging.NOTSET)
         self.tmp.cleanup()
 
-    def make_watcher(self, notifier=None):
+    def make_watcher(self, notifier=None, **options):
         return Watcher(self.cam, FakeDetector(), self.desc, notifier or self.notifier,
                        check_interval=300, capture_seconds=0, frame_every=0,
-                       summary_interval=3600, data_dir=self.data, keep_alert_days=30)
+                       summary_interval=3600, data_dir=self.data, keep_alert_days=30, **options)
 
     def say(self, chat, text, name="Sara"):
         self.bot.handle_message(msg(chat, text, name))
@@ -165,6 +165,16 @@ class Base(unittest.TestCase):
 
 
 class CoreTests(Base):
+    def test_cooldown_suppresses_broadcast_not_manual_result_or_archive(self):
+        self.cam.mode = "person"
+        watcher = self.make_watcher(alert_cooldown=600)
+        watcher._check(False)
+        self.assertEqual(self.api.take()[0]["kind"], "photo")
+        watcher._check(True)
+        out = self.api.take()
+        self.assertEqual([message["kind"] for message in out], ["msg"])
+        self.assertIn("PERSON", out[0]["text"])
+        self.assertEqual(len(list((self.data / "alerts").glob("*.jpg"))), 2)
     def test_corrupt_state_does_not_turn_the_camera_on(self):
         for payload in ("[]", "{bad", '{"enabled": "false"}'):
             with self.subTest(payload=payload):
