@@ -88,11 +88,17 @@ class TelegramNotifier:
             self.send(chat, msg, reply_to=(refs or {}).get(chat))
 
     def all_clear(self, p, end):
-        lines = [f"🟢 All clear {_hm(p.start)}–{_hm(end)}: {p.checks} checks, nobody seen."]
+        window = f"{_hm(p.start)}–{_hm(end)}"
+        if p.dark or p.failed:
+            usable = p.checks - p.dark - p.failed
+            lines = [f"⚠️ Incomplete monitoring {window}: "
+                     f"{usable} of {p.checks} checks completed with usable coverage."]
+        else:
+            lines = [f"🟢 No person detected during {p.checks} checks ({window})."]
         if p.dark:
             lines.append(f"🌙 {p.dark} check(s) were too dark to see anything.")
         if p.failed:
-            lines.append(f"⚠️ {p.failed} check(s) failed (camera unreachable).")
+            lines.append(f"⚠️ {p.failed} check(s) failed or had missing frames.")
         self.broadcast("\n".join(lines))
 
     def camera_failing(self, error):

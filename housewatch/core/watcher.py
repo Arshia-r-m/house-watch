@@ -37,6 +37,8 @@ class CheckResult:
         """'person', 'clear', 'dark' or 'failed'."""
         if self.hits:
             return "person"
+        if self.error:
+            return "failed"
         if self.frames:
             return "clear"
         if self.dark and not self.error:
@@ -54,7 +56,8 @@ class CheckResult:
                       f"(best {self.confidence:.0%})",
             "clear": f"{t}: nobody seen ({self.frames} frames)",
             "dark": f"{t}: too dark to see ({self.dark} dark frames)",
-            "failed": f"{t}: FAILED, {self.error}",
+            "failed": f"{t}: incomplete check ({self.frames} usable frames): "
+                      f"{self.error or 'no usable frames'}",
         }[self.outcome]
 
 
