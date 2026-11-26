@@ -27,6 +27,7 @@ from housewatch.members import MembershipError, MemberStore
 from housewatch.notify.telegram import (TelegramAPI, TelegramAuthError, TelegramBot,
                                          TelegramError, TelegramNotifier)
 from housewatch.notify.telegram.outbox import PhotoOutbox
+from housewatch.notify.text import FanoutNotifier, TextNotifier
 
 log = logging.getLogger("house-watch")
 
@@ -94,46 +95,55 @@ def verify_token(api: TelegramAPI) -> bool:
 
 
 def serve(settings: Settings, parts):
-    """The normal service: Telegram bot in a thread, the watcher in this thread."""
+    """Run the watcher, with Telegram control in a thread when configured."""
     camera, detector, describer = parts
-    if not settings.telegram_bot_token:
-        idle("TELEGRAM_BOT_TOKEN is not set in .env in the project folder (start from .env.example)")
-
+    sinks = []
+    if settings.ntfy_url:
+        sinks.append(TextNotifier(settings.ntfy_url, token=settings.ntfy_token))
+    if settings.webhook_url:
+        sinks.append(TextNotifier(settings.webhook_url, token=settings.webhook_token, webhook=True))
+    if not settings.telegram_bot_token and not sinks:
+        idle("No notification channel configured (start from .env.example)")
+        return
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    api = TelegramAPI(settings.telegram_bot_token)
-    if not verify_token(api):
-        threading.Event().wait()   # nothing can be sent until the token is replaced
     beat = heartbeat.Heartbeat()
-    chat = settings.telegram_chat_id
-
-    if not chat:  # setup mode: only answer with the chat id
-        log.info("started in setup mode (no TELEGRAM_CHAT_ID)")
-        TelegramBot(api, on_poll=beat.touch, on_auth_error=beat.fail).poll_forever()
-        return
-
-    try:
-        members = MemberStore(settings.data_dir / "members.json", admin_id=chat)
-    except MembershipError as error:
-        idle(str(error))
-        return
-    outbox = (PhotoOutbox(settings.data_dir / "telegram-outbox.db", api, members)
-              if settings.telegram_photo_outbox else None)
-    notifier = TelegramNotifier(api, members, outbox=outbox)
-    if outbox:
-        threading.Thread(target=outbox.run, daemon=True, name="telegram-outbox").start()
+    telegram = None
+    if settings.telegram_bot_token:
+        api = TelegramAPI(settings.telegram_bot_token)
+        if not verify_token(api):
+            threading.Event().wait()
+        chat = settings.telegram_chat_id
+        if not chat:
+            log.info("started in setup mode (no TELEGRAM_CHAT_ID)")
+            TelegramBot(api, on_poll=beat.touch, on_auth_error=beat.fail).poll_forever()
+            return
+        try:
+            members = MemberStore(settings.data_dir / "members.json", admin_id=chat)
+        except MembershipError as error:
+            idle(str(error))
+            return
+        outbox = (PhotoOutbox(settings.data_dir / "telegram-outbox.db", api, members)
+                  if settings.telegram_photo_outbox else None)
+        telegram = TelegramNotifier(api, members, outbox=outbox)
+        if outbox:
+            threading.Thread(target=outbox.run, daemon=True, name="telegram-outbox").start()
+        sinks.insert(0, telegram)
+    else:
+        describer = None  # current text-only destinations never receive descriptions
     watcher = Watcher(
-        camera, detector, describer, notifier,
+        camera, detector, describer, FanoutNotifier(*sinks),
         check_interval=settings.check_interval, capture_seconds=settings.capture_seconds,
         frame_every=settings.frame_every, summary_interval=settings.summary_interval,
         data_dir=settings.data_dir, keep_alert_days=settings.keep_alert_days,
         on_loop=beat.touch, watch_schedule=settings.watch_schedule,
         alert_cooldown=settings.alert_cooldown)
-    log.info("started: watching %s, every %ss, admin %s, %d member(s), description %s",
-             "ON" if watcher.enabled else "OFF", settings.check_interval, chat,
-             len(members.list("members")), "on" if settings.describe else "off")
-    bot = TelegramBot(api, members, watcher, notifier, on_poll=beat.touch, on_auth_error=beat.fail)
-    bot.setup_menu()
-    threading.Thread(target=bot.poll_forever, daemon=True).start()
+    log.info("started: watching %s, every %ss, %d notification channel(s), description %s",
+             "ON" if watcher.enabled else "OFF", settings.check_interval, len(sinks),
+             "on" if describer else "off")
+    if telegram:
+        bot = TelegramBot(api, members, watcher, telegram, on_poll=beat.touch, on_auth_error=beat.fail)
+        bot.setup_menu()
+        threading.Thread(target=bot.poll_forever, daemon=True).start()
     watcher.run_forever()
 
 
