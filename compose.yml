@@ -2,6 +2,11 @@
 # people locally, describe them with a local AI model, report to Telegram.
 # Nothing here listens on a host port. Only the watcher talks to the internet
 # (api.telegram.org); the AI model container has no internet at all.
+#
+# Two containers: the watcher, and the local model that describes alerts.
+# The model is optional: it runs only with the "llm" profile (COMPOSE_PROFILES=llm
+# in .env) and needs 1.9 GB of model files in ./models. Without it the watcher
+# sends the photo and the detector's numbers, and no description.
 # Needs Docker Compose v2.24 or newer (`docker compose version`): the env_file
 # "path:" / "required:" syntax was added in that release.
 name: house-watch
@@ -9,6 +14,7 @@ name: house-watch
 services:
   # Local vision-language model: llama.cpp's HTTP server running Qwen3.5-2B.
   llm:
+    profiles: [llm]                # started only with COMPOSE_PROFILES=llm in .env
     image: ghcr.io/ggml-org/llama.cpp:server-b12242   # pinned build (2026-11-10)
     restart: unless-stopped          # start on boot (via docker.service), restart on crash
     init: true                       # a tiny init as PID 1: reaps children, forwards docker stop
@@ -82,7 +88,6 @@ services:
     networks: [internal, egress, go2rtc]
     mem_limit: ${WATCHER_MEM:-768m}
     cpus: ${WATCHER_CPUS:-2}
-    depends_on: [llm]
 
 networks:
   internal:

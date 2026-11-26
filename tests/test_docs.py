@@ -22,12 +22,16 @@ def repo_file(name):
 
 
 class SettingsDocsTests(unittest.TestCase):
+    # Documented because Compose reads them, though not through ${...} in compose.yml
+    COMPOSE_ONLY = {"COMPOSE_PROFILES"}
+    READ = r'(?:environ\.get|_flag)\(\s*"([A-Z_]+)"'      # both ways config.py reads a setting
+
     def setUp(self):
         self.example = repo_file(".env.example")
         if self.example is None:
             self.skipTest(".env.example is not visible from the tests")
-        self.code = set(re.findall(r'environ\.get\(\s*"([A-Z_]+)"',
-                                   Path(config.__file__).read_text()))
+        self.source = Path(config.__file__).read_text()
+        self.code = set(re.findall(self.READ, self.source))
         self.text = self.example.read_text()
         self.documented = set(re.findall(r"^#?([A-Z_]+)=", self.text, re.M))
 
@@ -38,19 +42,22 @@ class SettingsDocsTests(unittest.TestCase):
     def test_nothing_dead_is_documented(self):
         compose = repo_file("compose.yml")
         read_by_compose = set(re.findall(r"\$\{([A-Z_]+)", compose.read_text())) if compose else set()
-        self.assertEqual(self.documented - self.code - read_by_compose, set(),
+        self.assertEqual(self.documented - self.code - read_by_compose - self.COMPOSE_ONLY, set(),
                          "in .env.example but read by neither config.py nor compose.yml")
 
     def test_defaults_in_the_template_match_the_code(self):
-        """A commented `#NAME=value` must show the value the code uses when NAME is unset."""
-        source = Path(config.__file__).read_text()
+        """A `#NAME=value` (or `NAME=value`) line must show what the code uses when NAME is unset."""
+        skipped = ("PUID", "PGID", "TZ", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "COMPOSE_PROFILES")
         mismatches = []
-        for name, value in re.findall(r"^#([A-Z_]+)=(.*)$", self.text, re.M):
-            if name in ("PUID", "PGID", "TZ", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        for name, value in re.findall(r"^#?([A-Z_]+)=(.*)$", self.text, re.M):
+            if name in skipped:
                 continue  # decided by the user or by compose.yml
-            m = re.search(r'environ\.get\(\s*"%s",\s*"?([^")]+)"?\)' % name, source)
-            if m and m.group(1) != value:
-                mismatches.append(f"{name}: template says {value!r}, code defaults to {m.group(1)!r}")
+            m = re.search(r'environ\.get\(\s*"%s",\s*"?([^")]+)"?\)' % name, self.source)
+            default = m.group(1) if m else None
+            m = re.search(r'_flag\(\s*"%s",\s*(True|False)\)' % name, self.source)
+            default = default or (m.group(1).lower() if m else None)
+            if default is not None and default != value:
+                mismatches.append(f"{name}: template says {value!r}, code defaults to {default!r}")
         self.assertEqual(mismatches, [])
 
 

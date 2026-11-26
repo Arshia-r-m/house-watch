@@ -64,8 +64,9 @@ class TelegramNotifier:
         """Photo to everyone; uploaded once, then re-sent by Telegram file_id."""
         caption = (f"🚨 Person detected at {a.seen_at}\n"
                    f"{a.people} person(s) in the clearest frame; seen in "
-                   f"{a.frames_with_people} of {a.frames} frames (confidence {a.confidence:.0%}).\n"
-                   "Description follows…")
+                   f"{a.frames_with_people} of {a.frames} frames (confidence {a.confidence:.0%}).")
+        if a.described:
+            caption += "\nDescription follows…"
         refs, photo = {}, a.photo
         for chat in self.members.recipients():
             try:

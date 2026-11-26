@@ -2,6 +2,19 @@
 import os
 from pathlib import Path
 
+
+def _flag(name, default):
+    """A true/false setting: accepts 1/true/yes/on and 0/false/no/off."""
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return default
+    if value.strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    if value.strip().lower() in ("0", "false", "no", "off"):
+        return False
+    raise SystemExit(f"{name}={value!r} in .env is neither true nor false")
+
+
 # go2rtc (the camera)
 GO2RTC_URL = os.environ.get("GO2RTC_URL", "http://go2rtc:1984")
 GO2RTC_USER = os.environ.get("GO2RTC_USER", "")       # empty when go2rtc asks for no user
@@ -10,6 +23,7 @@ STREAM = os.environ.get("STREAM", "")                 # the go2rtc stream to loo
 
 # local vision-language model (llama.cpp server)
 LLM_URL = os.environ.get("LLM_URL", "http://llm:8080")
+DESCRIBE = _flag("DESCRIBE", True)   # describe the person in alert photos (needs the llm service)
 
 # person detector
 MODEL_XML = os.environ.get("MODEL_XML", "/models/yolo26n_openvino_model/yolo26n.xml")

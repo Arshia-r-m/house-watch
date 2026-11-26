@@ -46,6 +46,9 @@ def test_once(camera, detector, describer, describe):
     img, dets = best or (cap.frames[-1][1], [])
     (config.DATA_DIR / "test.jpg").write_bytes(to_jpeg(annotate(img, dets)))
     if describe:
+        if describer is None:
+            print("no description: off (DESCRIBE=false in .env)")
+            return
         t1 = time.monotonic()
         print("description:", describer.describe(img), f"({time.monotonic() - t1:.0f}s)")
 
@@ -65,7 +68,7 @@ def main():
     camera = Camera(config.GO2RTC_URL, config.GO2RTC_USER, config.GO2RTC_PASSWORD,
                     config.STREAM, config.DARK_LEVEL)
     detector = PersonDetector(config.MODEL_XML, config.MIN_CONF, config.DETECTOR_THREADS)
-    describer = Describer(config.LLM_URL)
+    describer = Describer(config.LLM_URL) if config.DESCRIBE else None
 
     if "--once" in sys.argv:
         test_once(camera, detector, describer, "--describe" in sys.argv)
@@ -91,9 +94,9 @@ def main():
         frame_every=config.FRAME_EVERY, summary_interval=config.SUMMARY_INTERVAL,
         data_dir=config.DATA_DIR, keep_alert_days=config.KEEP_ALERT_DAYS,
         on_loop=heartbeat.touch)
-    log.info("started: watching %s, every %ss, admin %s, %d member(s)",
+    log.info("started: watching %s, every %ss, admin %s, %d member(s), description %s",
              "ON" if watcher.enabled else "OFF", config.CHECK_INTERVAL, chat,
-             len(members.list("members")))
+             len(members.list("members")), "on" if config.DESCRIBE else "off")
     bot = TelegramBot(api, members, watcher, notifier, on_poll=heartbeat.touch)
     bot.setup_menu()
     threading.Thread(target=bot.poll_forever, daemon=True).start()

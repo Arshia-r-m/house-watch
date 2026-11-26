@@ -169,6 +169,18 @@ class CoreTests(Base):
         self.assertIn("One person by the door", out[1]["text"])
         self.assertEqual(len(list((self.data / "alerts").glob("*.jpg"))), 1)
 
+    def test_alert_without_a_describer_sends_the_photo_only(self):
+        """DESCRIBE=false: no description is asked for and the caption promises none."""
+        self.cam.mode = "person"
+        w = Watcher(self.cam, FakeDetector(), None, self.notifier,
+                    check_interval=300, capture_seconds=0, frame_every=0,
+                    summary_interval=3600, data_dir=self.data, keep_alert_days=30)
+        w._check(False)
+        out = self.api.take()
+        self.assertEqual([m["kind"] for m in out], ["photo"])
+        self.assertNotIn("Description follows", out[0]["text"])
+        self.assertIn("PERSON", w.status().last.text())
+
     def test_model_failure_still_alerts(self):
         self.cam.mode, self.desc.fail = "person", True
         self.w._check(manual=False)
