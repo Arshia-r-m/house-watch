@@ -21,6 +21,7 @@ from housewatch.config import Settings, SettingsError, load_settings
 from housewatch.core import Watcher
 from housewatch.describe import Describer
 from housewatch.detect import PersonDetector
+from housewatch.doctor import run_doctor
 from housewatch.imaging import annotate, to_jpeg
 from housewatch.members import MemberStore
 from housewatch.notify.telegram import (TelegramAPI, TelegramAuthError, TelegramBot,
@@ -131,7 +132,10 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="housewatch",
         description="Watch a camera from a home server: detect people locally and alert on Telegram.")
-    p.add_argument("--once", action="store_true",
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--doctor", action="store_true",
+                      help="check storage, detector, camera and notification setup; send nothing")
+    mode.add_argument("--once", action="store_true",
                    help="one test check printed to the console, no Telegram; writes test.jpg "
                         "to the data folder")
     p.add_argument("--describe", action="store_true",
@@ -146,10 +150,13 @@ def main(argv=None) -> int:
     try:
         settings = load_settings()
     except SettingsError as e:
-        if not args.once:
+        if not (args.once or args.doctor):
             idle(str(e))
         log.error("%s", e)
         return 2
+    if args.doctor:
+        return run_doctor(settings, camera_factory=Camera, detector_factory=PersonDetector,
+                          telegram_factory=TelegramAPI)
     if not settings.stream and not args.once:
         idle("STREAM is not set in .env (the name of the go2rtc stream to look through)")
     parts = wire(settings)
