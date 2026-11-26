@@ -10,7 +10,7 @@ data/
 
 # --- Model files: large, and each install picks its own ---
 # Expected here: Qwen3.5-2B-Q4_K_M.gguf, mmproj-F16.gguf, yolo26n_openvino_model/
-# (their sources are not recorded in this repository yet)
+# See deploy/models.md for sources and setup.
 models/
 
 # --- Python / editor leftovers ---
