@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -17,12 +18,18 @@ from camera import Capture
 from core import Period, Watcher
 from detector import Detection
 from members import MemberStore
+from telegram_api import TelegramAuthError
 from telegram_bot import TelegramBot, TelegramNotifier
 
-logging.disable(logging.CRITICAL)
 ADMIN, SARA, BOB, EVE = "1", "2", "3", "666"
 EMPTY = Image.new("RGB", (64, 48), (128, 128, 128))
 PERSON = Image.new("RGB", (64, 48), (200, 100, 100))
+
+
+def silence_logs():
+    """These tests provoke errors on purpose; keep them out of the test output.
+    A test that wants to read log lines calls logging.disable(logging.NOTSET)."""
+    logging.disable(logging.CRITICAL)
 
 
 class FakeCamera:
@@ -113,6 +120,7 @@ def msg(chat, text, name="Sara", chat_type="private"):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        silence_logs()
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
         self.api = FakeAPI()
@@ -123,6 +131,7 @@ class Base(unittest.TestCase):
         self.bot = TelegramBot(self.api, self.members, self.w, self.notifier)
 
     def tearDown(self):
+        logging.disable(logging.NOTSET)
         self.tmp.cleanup()
 
     def make_watcher(self, notifier=None):
@@ -425,7 +434,52 @@ class CheckVideoTests(Base):
         self.assertTrue(out[0]["filename"].endswith(".mp4"))
 
 
+class RejectedTokenTests(Base):
+    def test_rejected_token_stops_polling_and_fails_the_heartbeat(self):
+        class Stop(Exception):
+            pass
+
+        class Rejected(FakeAPI):
+            polls = 0
+
+            def updates(self, offset, timeout=50):
+                self.polls += 1
+                raise TelegramAuthError("getUpdates", "HTTP 401 Unauthorized")
+
+        api, on_auth_error = Rejected(), mock.Mock(side_effect=Stop)
+        bot = TelegramBot(api, self.members, self.w, self.notifier, on_auth_error=on_auth_error)
+        logging.disable(logging.NOTSET)
+        with self.assertLogs("house-watch", "ERROR") as logs, self.assertRaises(Stop):
+            bot.poll_forever()
+        self.assertEqual(api.polls, 1, "no retry loop: the token will not fix itself")
+        self.assertIn("HTTP 401", logs.output[0])
+        on_auth_error.assert_called_once()
+
+    def test_other_errors_keep_polling(self):
+        class Flaky(FakeAPI):
+            polls = 0
+
+            def updates(self, offset, timeout=50):
+                self.polls += 1
+                if self.polls == 1:
+                    raise RuntimeError("telegram getUpdates: HTTP 502 Bad Gateway")
+                return []
+
+        def stop_polling():   # reached when the second poll starts
+            raise KeyboardInterrupt
+
+        with mock.patch("telegram_bot.time.sleep"), self.assertRaises(KeyboardInterrupt):
+            TelegramBot(Flaky(), on_poll=stop_polling).poll_forever()
+        self.assertEqual(self.api.take(), [])
+
+
 class SetupModeTests(unittest.TestCase):
+    def setUp(self):
+        silence_logs()
+
+    def tearDown(self):
+        logging.disable(logging.NOTSET)
+
     def test_setup_mode_tells_chat_id_without_a_machine_specific_path(self):
         api = FakeAPI()
         TelegramBot(api).handle_message(msg("42", "/start"))
