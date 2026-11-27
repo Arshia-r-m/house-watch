@@ -173,8 +173,8 @@ class TelegramBot:
         if self.members is None:                    # setup mode
             log.warning("setup: message from chat id %s", chat_id)
             self._reply(chat_id, f"Setup mode. Your chat id is {chat_id}.\n"
-                                 "Put TELEGRAM_CHAT_ID=<that number> in "
-                                 "~/Services/house-watch/.env and restart the service.")
+                                 "Put TELEGRAM_CHAT_ID=<that number> in the .env file of the "
+                                 "project and restart the service (docker compose up -d).")
             return
 
         person = Person.from_message(msg)
