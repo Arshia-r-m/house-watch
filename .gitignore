@@ -10,7 +10,7 @@ data/
 
 # --- Model files: large, and each install picks its own ---
 # Expected here: Qwen3.5-2B-Q4_K_M.gguf, mmproj-F16.gguf, yolo26n_openvino_model/
-# (see compose.yml and change record 2026-11-23_0435 for sources)
+# (their sources are not recorded in this repository yet)
 models/
 
 # --- Python / editor leftovers ---
