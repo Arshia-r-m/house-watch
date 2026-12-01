@@ -12,6 +12,7 @@ from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
 
 from housewatch.core.schedule import parse_window
+from housewatch.notify.text import validate_endpoint
 
 # What Qwen3 models need to answer at once instead of thinking first.
 DEFAULT_EXTRA_BODY = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -55,6 +56,10 @@ class Settings:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""               # the admin's chat; empty = setup mode
     telegram_photo_outbox: bool = False       # queue photos on disk for retry
+    ntfy_url: str = ""
+    ntfy_token: str = ""
+    webhook_url: str = ""
+    webhook_token: str = ""
 
 
 class SettingsError(Exception):
@@ -101,6 +106,10 @@ def load_settings(env=None):
         raise SettingsError("ALERT_COOLDOWN must be zero or a positive number of seconds")
     try:
         parse_window(settings.watch_schedule)
+        for name, url, token in (("NTFY_URL", settings.ntfy_url, settings.ntfy_token),
+                                 ("WEBHOOK_URL", settings.webhook_url, settings.webhook_token)):
+            if url:
+                validate_endpoint(url, token, name)
     except ValueError as error:
         raise SettingsError(str(error)) from None
     for name in ("check_interval", "capture_seconds", "frame_every", "summary_interval",

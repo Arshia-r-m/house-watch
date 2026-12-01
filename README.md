@@ -88,6 +88,15 @@ be duplicated if Telegram accepted it before the connection dropped. If
 disabling this option permanently, stop the watcher and remove that database
 yourself if you want to delete its pending photos.
 
+### Text-only notifications
+
+Set `NTFY_URL` to a private ntfy topic URL or `WEBHOOK_URL` to a trusted
+endpoint accepting `POST` requests with `{"event": "...", "message": "..."}`
+JSON. Optional `NTFY_TOKEN` and `WEBHOOK_TOKEN` send a bearer token over HTTPS.
+These channels receive event text but not photos, descriptions, or clips.
+If you leave the Telegram token empty and use only text channels, Telegram
+commands aren't available. Use `docker compose stop watcher` to pause.
+
 ## Development
 
 From the project root, install numpy and Pillow into a Python environment

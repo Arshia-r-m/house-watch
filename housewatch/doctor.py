@@ -56,11 +56,17 @@ def run_doctor(settings, *, camera_factory, detector_factory, telegram_factory):
     check("storage", storage)
     check("detector", detector)
     check("camera", camera)
-    check("Telegram", telegram)
-    if settings.describe:
+    if settings.telegram_bot_token or not (settings.ntfy_url or settings.webhook_url):
+        check("Telegram", telegram)
+    else:
+        print("SKIP Telegram: a text notification channel is configured")
+    if settings.ntfy_url or settings.webhook_url:
+        print("SKIP text delivery: doctor never sends notifications")
+    if settings.describe and (settings.telegram_bot_token or not (settings.ntfy_url or settings.webhook_url)):
         check("description model", llm)
     else:
-        print("SKIP description model: DESCRIBE=false")
+        reason = "DESCRIBE=false" if not settings.describe else "text-only notifications"
+        print(f"SKIP description model: {reason}")
     return int(failures != 0)
 
 
