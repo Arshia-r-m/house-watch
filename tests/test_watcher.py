@@ -16,7 +16,7 @@ from unittest import mock
 from PIL import Image
 
 from housewatch.camera import Capture
-from housewatch.core import Period, Watcher
+from housewatch.core import CheckResult, Period, Watcher
 from housewatch.detect import Detection
 from housewatch.members import MembershipError, MemberStore
 from housewatch.notify.telegram import TelegramAuthError
@@ -224,7 +224,7 @@ class CoreTests(Base):
         self.w._period.start -= 3601
         self.w._maybe_summary()
         out = self.api.take()
-        self.assertIn("All clear", out[0]["text"])
+        self.assertIn("No person detected", out[0]["text"])
         self.assertIn("2 checks", out[0]["text"])
         self.cam.mode = "person"
         self.w._check(False)
@@ -232,6 +232,23 @@ class CoreTests(Base):
         self.w._period.start -= 3601
         self.w._maybe_summary()
         self.assertEqual(self.api.take(), [], "no all-clear in an hour with a person")
+
+    def test_incomplete_period_does_not_report_clear(self):
+        self.cam.mode = "dark"
+        self.w._check(False)
+        self.cam.mode = "fail"
+        self.w._check(False)
+        self.w._period.start -= 3601
+        self.w._maybe_summary()
+        text = self.api.take()[0]["text"]
+        self.assertIn("Incomplete monitoring", text)
+        self.assertIn("0 of 2", text)
+        self.assertNotIn("nobody seen", text)
+
+    def test_partial_capture_with_no_hits_is_not_clear(self):
+        result = CheckResult(at=datetime.now(), frames=1, error="timeout")
+        self.assertEqual(result.outcome, "failed")
+        self.assertIn("1 usable frames", result.text())
 
     def test_broken_notifier_does_not_crash_check(self):
         class Broken:
