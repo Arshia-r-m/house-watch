@@ -11,6 +11,8 @@ import os
 from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
 
+from housewatch.core.schedule import parse_window
+
 # What Qwen3 models need to answer at once instead of thinking first.
 DEFAULT_EXTRA_BODY = {"chat_template_kwargs": {"enable_thinking": False}}
 
@@ -42,6 +44,7 @@ class Settings:
     capture_seconds: int = 20                # s of looking per check
     frame_every: float = 2.0                 # s between frames
     summary_interval: int = 3600             # s between "all clear" messages
+    watch_schedule: str = ""                 # unrestricted unless HH:MM-HH:MM is set
 
     # storage
     data_dir: Path = Path("/data")
@@ -92,6 +95,10 @@ def load_settings(env=None):
             continue
         values[f.name] = _read(name, raw.strip(), f.type)
     settings = Settings(**values)
+    try:
+        parse_window(settings.watch_schedule)
+    except ValueError as error:
+        raise SettingsError(str(error)) from None
     for name in ("check_interval", "capture_seconds", "frame_every", "summary_interval",
                  "detector_threads"):
         value = getattr(settings, name)

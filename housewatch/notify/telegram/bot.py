@@ -219,9 +219,11 @@ class TelegramBot:
         if cmd == "/on":
             if w.enable(by=person):
                 s = w.status()
+                follow_up = ("Outside the monitoring window." if s.outside_schedule
+                             else "Checking now…")
                 self._reply(chat, f"👁 Watching ON: checking every {_every(s.check_interval)}, "
                                   f"all-clear every {_every(s.summary_interval)}. "
-                                  "Everyone has been told. Checking now…")
+                                  f"Everyone has been told. {follow_up}")
             else:
                 self._reply(chat, f"Watching is already ON{self._since()}.")
         elif cmd == "/off":
@@ -253,7 +255,8 @@ class TelegramBot:
 
     def _status_text(self, role):
         s = self.watcher.status()
-        nxt = (f"next check in {s.next_check_in // 60} min" if s.enabled
+        nxt = ("outside the monitoring window" if s.enabled and s.outside_schedule
+               else f"next check in {s.next_check_in // 60} min" if s.enabled
                else "no checks scheduled")
         p = s.period
         lines = [f"Watching: {'ON' if s.enabled else 'OFF'}{self._since()}, {nxt}",

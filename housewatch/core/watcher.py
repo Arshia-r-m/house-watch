@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from housewatch.core.protocols import Camera, Describer, Detector, Notifier
+from housewatch.core.schedule import in_window, parse_window
 from housewatch.imaging import annotate, to_jpeg
 
 log = logging.getLogger("house-watch")
@@ -94,6 +95,7 @@ class Status:
     check_interval: int
     capture_seconds: int
     summary_interval: int
+    outside_schedule: bool
 
 
 # ---- one check ----------------------------------------------------------------
@@ -130,7 +132,7 @@ class Watcher:
     def __init__(self, camera: Camera, detector: Detector, describer: Describer | None,
                  notifier: Notifier, *, check_interval: int, capture_seconds: int,
                  frame_every: float, summary_interval: int, data_dir, keep_alert_days: int,
-                 on_loop=None):
+                 on_loop=None, watch_schedule=""):
         """`describer` may be None: alerts are then sent without a description.
         `on_loop`: called at the top of every run_forever() iteration (heartbeat)."""
         self.camera, self.detector, self.describer = camera, detector, describer
@@ -141,6 +143,7 @@ class Watcher:
         self.summary_interval = summary_interval
         self.keep_alert_days = keep_alert_days
         self._on_loop = on_loop
+        self._window = parse_window(watch_schedule)
         self.state_file = Path(data_dir) / "state.json"
         self.alert_dir = Path(data_dir) / "alerts"
 
@@ -164,8 +167,9 @@ class Watcher:
         if not self._switch(True, by):
             return False
         self._period = Period()
-        self._manual_by = by       # the first check's result goes to whoever switched on
-        self._check_now.set()
+        if in_window(self._window):
+            self._manual_by = by   # the first check's result goes to whoever switched on
+            self._check_now.set()
         return True
 
     def disable(self, by=None):
@@ -183,17 +187,20 @@ class Watcher:
         return True
 
     def status(self) -> Status:
+        outside_schedule = not in_window(self._window)
         return Status(
             enabled=self.enabled,
             changed_by=self.changed_by,
             changed_at=self.changed_at,
             busy=self._lock.locked(),
             last=self._last,
-            next_check_in=max(0, int(self._next_at - time.time())) if self.enabled else None,
+            next_check_in=(max(0, int(self._next_at - time.time()))
+                           if self.enabled and not outside_schedule else None),
             period=self._period,
             check_interval=self.check_interval,
             capture_seconds=self.capture_seconds,
             summary_interval=self.summary_interval,
+            outside_schedule=outside_schedule,
         )
 
     # -- main loop --
@@ -206,7 +213,7 @@ class Watcher:
                 self._on_loop()
             by, self._manual_by = self._manual_by, None
             record, self._record_next = self._record_next, False
-            if manual or self.enabled:
+            if manual or (self.enabled and in_window(self._window)):
                 try:
                     self._check(manual, by, record)
                 except Exception:  # noqa: BLE001
