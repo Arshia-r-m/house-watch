@@ -97,7 +97,8 @@ def main():
     if camera_only:
         return check_camera(camera)
     detector = PersonDetector(config.MODEL_XML, config.MIN_CONF, threads=config.DETECTOR_THREADS)
-    describer = Describer(config.LLM_URL) if config.DESCRIBE else None
+    describer = (Describer(config.LLM_URL, extra_body=config.LLM_EXTRA_BODY)
+                 if config.DESCRIBE else None)
 
     if once:
         return test_once(camera, detector, describer, "--describe" in sys.argv)

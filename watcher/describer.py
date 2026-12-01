@@ -1,4 +1,4 @@
-"""Scene description by the local vision-language model (llama.cpp server, Qwen3.5-2B)."""
+"""Scene description by a local vision-language model (llama.cpp server, OpenAI-style API)."""
 import base64
 import json
 import urllib.request
@@ -15,10 +15,13 @@ PROMPT = (
 
 
 class Describer:
-    def __init__(self, url, prompt=PROMPT, timeout=240):
+    def __init__(self, url, prompt=PROMPT, timeout=240, extra_body=None):
+        """`extra_body`: model-specific request fields, merged into the request
+        (LLM_EXTRA_BODY). `None` sends the plain OpenAI-style request."""
         self.url = f"{url}/v1/chat/completions"
         self.prompt = prompt
         self.timeout = timeout  # the model may first have to wake up and load
+        self.extra_body = dict(extra_body or {})
 
     def describe(self, img):
         data_uri = "data:image/jpeg;base64," + base64.b64encode(to_jpeg(img, 768)).decode()
@@ -29,7 +32,7 @@ class Describer:
             ]}],
             "max_tokens": 200,
             "temperature": 0.2,
-            "chat_template_kwargs": {"enable_thinking": False},  # answer directly
+            **self.extra_body,
         }
         req = urllib.request.Request(self.url, data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"})

@@ -1,4 +1,5 @@
 """All settings, read once from environment variables (set in compose.yml and .env)."""
+import json
 import math
 import os
 from pathlib import Path
@@ -43,6 +44,14 @@ STREAM = os.environ.get("STREAM", "").strip()         # the go2rtc stream to loo
 # local vision-language model (llama.cpp server)
 LLM_URL = os.environ.get("LLM_URL", "http://llm:8080")
 DESCRIBE = _flag("DESCRIBE", False)
+# Disable thinking in the default Qwen model. Use {} for other model families.
+try:
+    LLM_EXTRA_BODY = json.loads(os.environ.get(
+        "LLM_EXTRA_BODY", '{"chat_template_kwargs": {"enable_thinking": false}}'))
+except ValueError:
+    raise SystemExit("LLM_EXTRA_BODY must be a JSON object") from None
+if not isinstance(LLM_EXTRA_BODY, dict):
+    raise SystemExit("LLM_EXTRA_BODY must be a JSON object")
 
 # person detector
 MODEL_XML = os.environ.get("MODEL_XML", "/models/yolo26n_openvino_model/yolo26n.xml")

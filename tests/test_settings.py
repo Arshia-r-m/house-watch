@@ -24,6 +24,7 @@ class ConfigValidationTests(unittest.TestCase):
             "CAPTURE_SECONDS": "-1",
             "DETECTOR_THREADS": "0",
             "FRAME_EVERY": "0",
+            "LLM_EXTRA_BODY": "[]",
             "SUMMARY_INTERVAL": "not-a-number",
             "MIN_CONF": "nan",
             "DARK_LEVEL": "256",

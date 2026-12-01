@@ -30,9 +30,9 @@ services:
       HOME: /tmp
     command:
       - -m
-      - /models/Qwen3.5-2B-Q4_K_M.gguf   # language model, 4-bit
+      - /models/${LLM_MODEL:-Qwen3.5-2B-Q4_K_M.gguf}     # language model, 4-bit (LLM_MODEL in .env)
       - --mmproj
-      - /models/mmproj-F16.gguf          # image encoder ("multimodal projector")
+      - /models/${LLM_MMPROJ:-mmproj-F16.gguf}           # image encoder (LLM_MMPROJ in .env)
       - --host
       - 0.0.0.0                          # reachable inside the private network only (no ports: below)
       - --port
