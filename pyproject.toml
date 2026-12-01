@@ -6,8 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "housewatch"
 version = "0.1.0"
 description = "Watch a camera from a home server: detect people locally, describe them with a local model, alert on Telegram."
-requires-python = ">=3.11"
-# The Dockerfile installs the same three, pinned to the same versions.
+requires-python = ">=3.12"
+# Docker installs these plus pinned transitive packages from requirements.txt.
 dependencies = ["openvino==2026.4.1", "numpy==2.5.4", "pillow==13.0.0"]
 
 [project.scripts]
