@@ -63,7 +63,8 @@ class CameraPreflightTests(unittest.TestCase):
         jpeg = io.BytesIO()
         Image.new("RGB", (20, 10)).save(jpeg, "JPEG")
         camera = Camera("https://camera.test", "viewer", "fixture-password", "hall")
-        with patch("urllib.request.urlopen", side_effect=[io.BytesIO(jpeg.getvalue()), io.BytesIO()]) as send:
+        responses = [io.BytesIO(jpeg.getvalue()), io.BytesIO(b"fixture video")]
+        with patch("urllib.request.urlopen", side_effect=responses) as send:
             camera.grab()
             camera.record(5)
         for call in send.call_args_list:

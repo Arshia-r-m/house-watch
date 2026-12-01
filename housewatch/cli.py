@@ -18,6 +18,7 @@ from urllib.error import HTTPError
 
 from housewatch import heartbeat
 from housewatch.camera import Camera
+from housewatch.camera.camera import CameraError
 from housewatch.config import Settings, SettingsError, load_settings
 from housewatch.core import Watcher
 from housewatch.describe import Describer
@@ -75,6 +76,9 @@ def check_camera(camera):
     """Fetch one snapshot without retaining or uploading it."""
     try:
         image = camera.grab()
+    except CameraError as error:
+        log.error("%s", error)
+        return 1
     except HTTPError as error:
         with error:
             log.error("Camera returned HTTP %s; check STREAM, camera credentials and snapshot access", error.code)
