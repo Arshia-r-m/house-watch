@@ -141,7 +141,8 @@ def serve(settings: Settings, parts):
         check_interval=settings.check_interval, capture_seconds=settings.capture_seconds,
         frame_every=settings.frame_every, summary_interval=settings.summary_interval,
         data_dir=settings.data_dir, keep_alert_days=settings.keep_alert_days,
-        on_loop=beat.touch, watch_schedule=settings.watch_schedule)
+        on_loop=beat.touch, watch_schedule=settings.watch_schedule,
+        alert_cooldown=settings.alert_cooldown)
     log.info("started: watching %s, every %ss, admin %s, %d member(s), description %s",
              "ON" if watcher.enabled else "OFF", settings.check_interval, chat,
              len(members.list("members")), "on" if settings.describe else "off")

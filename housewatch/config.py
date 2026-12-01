@@ -45,6 +45,7 @@ class Settings:
     frame_every: float = 2.0                 # s between frames
     summary_interval: int = 3600             # s between "all clear" messages
     watch_schedule: str = ""                 # unrestricted unless HH:MM-HH:MM is set
+    alert_cooldown: int = 0                  # minimum seconds between person broadcasts
 
     # storage
     data_dir: Path = Path("/data")
@@ -95,6 +96,8 @@ def load_settings(env=None):
             continue
         values[f.name] = _read(name, raw.strip(), f.type)
     settings = Settings(**values)
+    if settings.alert_cooldown < 0:
+        raise SettingsError("ALERT_COOLDOWN must be zero or a positive number of seconds")
     try:
         parse_window(settings.watch_schedule)
     except ValueError as error:

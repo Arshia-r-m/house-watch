@@ -132,7 +132,7 @@ class Watcher:
     def __init__(self, camera: Camera, detector: Detector, describer: Describer | None,
                  notifier: Notifier, *, check_interval: int, capture_seconds: int,
                  frame_every: float, summary_interval: int, data_dir, keep_alert_days: int,
-                 on_loop=None, watch_schedule=""):
+                 on_loop=None, watch_schedule="", alert_cooldown=0):
         """`describer` may be None: alerts are then sent without a description.
         `on_loop`: called at the top of every run_forever() iteration (heartbeat)."""
         self.camera, self.detector, self.describer = camera, detector, describer
@@ -144,6 +144,8 @@ class Watcher:
         self.keep_alert_days = keep_alert_days
         self._on_loop = on_loop
         self._window = parse_window(watch_schedule)
+        self._alert_cooldown = alert_cooldown
+        self._last_broadcast = float("-inf")
         self.state_file = Path(data_dir) / "state.json"
         self.alert_dir = Path(data_dir) / "alerts"
 
@@ -277,7 +279,12 @@ class Watcher:
         t, img, dets = r.best
         marked = annotate(img, dets)
         self.alert_dir.mkdir(parents=True, exist_ok=True)
-        (self.alert_dir / f"{r.at:%Y-%m-%d_%H%M%S}.jpg").write_bytes(to_jpeg(marked))
+        (self.alert_dir / f"{r.at:%Y-%m-%d_%H%M%S_%f}.jpg").write_bytes(to_jpeg(marked))
+        now = time.monotonic()
+        if now - self._last_broadcast < self._alert_cooldown:
+            log.info("person broadcast suppressed during alert cooldown")
+            return
+        self._last_broadcast = now
         ref = self._notify("person_alert", PersonAlert(
             seen_at=t, photo=to_jpeg(marked, 1280), people=len(dets),
             frames_with_people=len(r.hits), frames=r.frames, confidence=r.confidence,
