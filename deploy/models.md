@@ -11,12 +11,14 @@ In a separate Python environment with `ultralytics==8.4.208` and
 
 ```sh
 yolo export model=models/yolo26n.pt format=openvino imgsz=640 \
-  end2end=False nms=False dynamic=False quantize=16
+  nms=None dynamic=False quantize=16
 ```
 
 The expected output is `models/yolo26n_openvino_model/yolo26n.xml` and its
 companion `.bin`. The expected tensor layout is `1 × 84 × 8400`. Keep the
 checkpoint and exported weights out of git.
+For this Ultralytics release, `nms=False` selects the end-to-end head; omit
+`nms` or set `nms=None` to get the raw output House Watch expects.
 
 - [YOLO26n upstream assets](https://github.com/ultralytics/assets/releases/tag/v8.4.0) —
   see [Ultralytics licensing](https://www.ultralytics.com/license).
