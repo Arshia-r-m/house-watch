@@ -11,7 +11,7 @@ or when the laptop suspends.
 
 ## Quick start: Linux + built-in or USB webcam
 
-Use Docker with Compose **2.24+**, `curl`, and `sha256sum`. The current runtime
+Use Docker with Compose **2.24+**, `curl`, `sha256sum`, and Python 3. The current runtime
 has been tested on Linux x86-64; arm64 and Docker Desktop are not yet verified.
 
 1. Clone this repository and run `sh scripts/install.sh` from the project
@@ -63,6 +63,23 @@ PNG URL. For a local demo, place an image at `data/demo.jpg` and set
 snapshots, not `/check` clips. For RTSP, configure a named source in your
 go2rtc deployment, then point the watcher at that stream.
 
+### More than one camera
+
+Run one Compose project per camera. Copy `.env` to a new private file such
+as `front.env`, set `WATCHER_ENV_FILE=front.env`,
+`WATCHER_DATA_PATH=./data/front`, and `CAMERA_NAME=Front door` in that file,
+then set its source and notification credentials. Create `data/front` as
+your normal user, and run:
+
+```sh
+docker compose --env-file front.env -p house-watch-front up -d
+```
+
+Repeat for each camera with a distinct project, data directory, and Telegram
+bot token (two processes cannot reliably poll the same bot). Use the same
+options for `logs`, `stop`, and `run`. Keep the instance env files private.
+These are independent watchers, not a unified multi-camera bot.
+
 ### Optional descriptions
 
 Run `sh scripts/download-models.sh --with-llm`. Set `DESCRIBE=true` and add
@@ -87,6 +104,15 @@ is running. Descriptions and clips are not queued. A timed-out delivery may
 be duplicated if Telegram accepted it before the connection dropped. If
 disabling this option permanently, stop the watcher and remove that database
 yourself if you want to delete its pending photos.
+
+### Text-only notifications
+
+Set `NTFY_URL` to a private ntfy topic URL or `WEBHOOK_URL` to a trusted
+endpoint accepting `POST` requests with `{"event": "...", "message": "..."}`
+JSON. Optional `NTFY_TOKEN` and `WEBHOOK_TOKEN` send a bearer token over HTTPS.
+These channels receive event text but not photos, descriptions, or clips.
+If you leave the Telegram token empty and use only text channels, Telegram
+commands aren't available. Use `docker compose stop watcher` to pause.
 
 ## Development
 

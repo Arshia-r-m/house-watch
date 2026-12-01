@@ -27,6 +27,15 @@ services:
       HOME: /tmp
       GO2RTC_USER: ${GO2RTC_USER:-}
       GO2RTC_PASSWORD: ${GO2RTC_PASSWORD:-}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        test -n "$$GO2RTC_USER" && test -n "$$GO2RTC_PASSWORD" || {
+          echo 'Set GO2RTC_USER and GO2RTC_PASSWORD for the bundled camera API' >&2
+          exit 1
+        }
+        exec go2rtc -config /config/go2rtc.yaml
     volumes:
       - ./deploy/go2rtc.yaml:/config/go2rtc.yaml:ro
     networks: [camera]
@@ -85,7 +94,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     env_file:
-      - path: .env                   # TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID (you create this)
+      - path: ${WATCHER_ENV_FILE:-.env}
         required: false
     # Every other setting comes from .env through env_file; the code holds the defaults.
     # All settings are described in .env.example.
@@ -94,7 +103,7 @@ services:
       TZ: ${TZ:-UTC}                 # time zone for the times in messages (TZ in .env)
     volumes:
       - ./models:/models:ro          # the YOLO26n detector
-      - ./data:/data                 # state.json (on/off) + alerts/*.jpg (kept 30 days)
+      - ${WATCHER_DATA_PATH:-./data}:/data  # state and alert archive for this watcher
     # "unhealthy" when the watcher is up but not working: no bot token, or the check loop
     # stopped. See housewatch/heartbeat.py.
     healthcheck:

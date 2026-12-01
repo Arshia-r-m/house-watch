@@ -6,11 +6,13 @@ and .env). Each field reads the variable with the same name in upper case.
 that the two agree.
 """
 import json
+import math
 import os
 from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
 
 from housewatch.core.schedule import parse_window
+from housewatch.notify.text import validate_endpoint
 
 # What Qwen3 models need to answer at once instead of thinking first.
 DEFAULT_EXTRA_BODY = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -26,7 +28,9 @@ class Settings:
     go2rtc_password: str = ""
     stream: str = ""                         # the go2rtc stream to look through (required)
     camera_source: str = ""                  # optional HTTP snapshot or file URI
+    camera_name: str = ""                    # label for alerts from this instance
     dark_level: float = 12.0                 # mean brightness (0-255) below which a frame is skipped
+    detect_stale_frames: bool = False         # flag exact repeats from live sources, not fixtures
 
     # person detector
     model_xml: str = "/models/yolo26n_openvino_model/yolo26n.xml"
@@ -35,7 +39,7 @@ class Settings:
 
     # description: a local vision-language model behind an OpenAI-style API
     llm_url: str = "http://llm:8080"
-    describe: bool = True                    # describe the person in alert photos
+    describe: bool = False                   # opt in to describing the person in alert photos
     llm_extra_body: dict = field(default_factory=lambda: dict(DEFAULT_EXTRA_BODY))
 
     # schedule
@@ -54,6 +58,10 @@ class Settings:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""               # the admin's chat; empty = setup mode
     telegram_photo_outbox: bool = False       # queue photos on disk for retry
+    ntfy_url: str = ""
+    ntfy_token: str = ""
+    webhook_url: str = ""
+    webhook_token: str = ""
 
 
 class SettingsError(Exception):
@@ -81,7 +89,7 @@ def _read(name, text, kind):
     except ValueError:
         want = {bool: "true or false", dict: "a JSON object", float: "a number",
                 int: "a whole number", Path: "a path", str: "text"}[kind]
-        raise SettingsError(f"{name}={text!r} in .env is not {want}") from None
+        raise SettingsError(f"{name} in .env must be {want}") from None
 
 
 def load_settings(env=None):
@@ -100,8 +108,22 @@ def load_settings(env=None):
         raise SettingsError("ALERT_COOLDOWN must be zero or a positive number of seconds")
     try:
         parse_window(settings.watch_schedule)
+        for name, url, token in (("NTFY_URL", settings.ntfy_url, settings.ntfy_token),
+                                 ("WEBHOOK_URL", settings.webhook_url, settings.webhook_token)):
+            if url:
+                validate_endpoint(url, token, name)
     except ValueError as error:
         raise SettingsError(str(error)) from None
+    for name in ("check_interval", "capture_seconds", "frame_every", "summary_interval",
+                 "detector_threads"):
+        value = getattr(settings, name)
+        if not math.isfinite(value) or value <= 0:
+            raise SettingsError(f"{name.upper()} must be finite and greater than zero")
+    for name, maximum in (("dark_level", 255), ("min_conf", 1)):
+        if not 0 <= getattr(settings, name) <= maximum:
+            raise SettingsError(f"{name.upper()} must be between 0 and {maximum}")
+    if settings.keep_alert_days < 0:
+        raise SettingsError("KEEP_ALERT_DAYS must be nonnegative")
     return settings
 
 

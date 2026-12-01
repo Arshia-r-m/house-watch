@@ -71,6 +71,7 @@ class PersonAlert:
     frames: int
     confidence: float        # best person score, 0-1
     described: bool          # whether a description will follow
+    camera_name: str = ""    # human-readable label, not a device path
 
 
 @dataclass
@@ -132,7 +133,7 @@ class Watcher:
     def __init__(self, camera: Camera, detector: Detector, describer: Describer | None,
                  notifier: Notifier, *, check_interval: int, capture_seconds: int,
                  frame_every: float, summary_interval: int, data_dir, keep_alert_days: int,
-                 on_loop=None, watch_schedule="", alert_cooldown=0):
+                 on_loop=None, watch_schedule="", alert_cooldown=0, camera_name=""):
         """`describer` may be None: alerts are then sent without a description.
         `on_loop`: called at the top of every run_forever() iteration (heartbeat)."""
         self.camera, self.detector, self.describer = camera, detector, describer
@@ -145,6 +146,7 @@ class Watcher:
         self._on_loop = on_loop
         self._window = parse_window(watch_schedule)
         self._alert_cooldown = alert_cooldown
+        self._camera_name = camera_name
         self._last_broadcast = float("-inf")
         self.state_file = Path(data_dir) / "state.json"
         self.alert_dir = Path(data_dir) / "alerts"
@@ -288,7 +290,7 @@ class Watcher:
         ref = self._notify("person_alert", PersonAlert(
             seen_at=t, photo=to_jpeg(marked, 1280), people=len(dets),
             frames_with_people=len(r.hits), frames=r.frames, confidence=r.confidence,
-            described=self.describer is not None))
+            described=self.describer is not None, camera_name=self._camera_name))
         if self.describer is None:    # description switched off (DESCRIBE=false)
             return
         try:
@@ -329,10 +331,12 @@ class Watcher:
                 raise ValueError
             if state.get("changed_at") is not None and type(state["changed_at"]) not in (int, float):
                 raise ValueError
+            if state.get("changed_at") is not None:
+                datetime.fromtimestamp(state["changed_at"])
             return state
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError):
+        except (OSError, OverflowError, ValueError):
             log.warning("Unreadable or invalid state.json; scheduled watching is OFF until explicitly enabled")
             return {"enabled": False}
 
