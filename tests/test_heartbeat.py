@@ -12,26 +12,30 @@ class HeartbeatTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.file = Path(self.tmp.name) / "heartbeat"
-        self.old, heartbeat.HEARTBEAT = heartbeat.HEARTBEAT, self.file
+        self.beat = heartbeat.Heartbeat(self.file)
 
     def tearDown(self):
-        heartbeat.HEARTBEAT = self.old
         self.tmp.cleanup()
 
     def test_no_heartbeat_is_unhealthy(self):
-        self.assertEqual(heartbeat.check(max_age=60), 1)
+        self.assertEqual(self.beat.check(max_age=60), 1)
 
     def test_fresh_heartbeat_is_healthy(self):
-        heartbeat.touch()
-        self.assertEqual(heartbeat.check(max_age=60), 0)
+        self.beat.touch()
+        self.assertEqual(self.beat.check(max_age=60), 0)
 
     def test_old_heartbeat_is_unhealthy(self):
-        heartbeat.touch()
-        self.assertEqual(heartbeat.check(max_age=60, now=time.time() + 61), 1)
+        self.beat.touch()
+        self.assertEqual(self.beat.check(max_age=60, now=time.time() + 61), 1)
 
     def test_touch_never_raises_when_the_file_cannot_be_written(self):
-        heartbeat.HEARTBEAT = Path(self.tmp.name) / "no-such-dir" / "heartbeat"
-        heartbeat.touch()  # must not raise
+        heartbeat.Heartbeat(Path(self.tmp.name) / "no-such-dir" / "heartbeat").touch()
+
+    def test_failed_heartbeat_stays_unhealthy_even_when_touched(self):
+        self.beat.touch()
+        self.beat.fail()
+        self.beat.touch()
+        self.assertEqual(self.beat.check(max_age=60), 1)
 
     def test_max_age_covers_a_full_check_interval(self):
         os.environ.update(CHECK_INTERVAL="600", CAPTURE_SECONDS="30")

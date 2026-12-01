@@ -10,10 +10,12 @@ Strangers who write to the bot are offered to the admin as a join request.
 Only private chats count: if the bot is added to a group, it ignores it.
 """
 import logging
+import threading
 import time
 from datetime import datetime
 
 from members import Person
+from telegram_api import TelegramAuthError
 
 log = logging.getLogger("house-watch")
 
@@ -126,11 +128,13 @@ class TelegramNotifier:
 
 
 class TelegramBot:
-    def __init__(self, api, members=None, watcher=None, notifier=None, on_poll=None):
+    def __init__(self, api, members=None, watcher=None, notifier=None, on_poll=None,
+                 on_auth_error=None):
         """members=None means setup mode: only tell people their chat id.
-        `on_poll` is called before every poll (heartbeat)."""
+        `on_poll` is called before every poll, `on_auth_error` once when Telegram
+        starts rejecting the token (both for the heartbeat)."""
         self.api, self.members, self.watcher, self.notifier = api, members, watcher, notifier
-        self._on_poll = on_poll
+        self._on_poll, self._on_auth_error = on_poll, on_auth_error
 
     def setup_menu(self):
         """The "/" command menu: member commands for all, plus /members for the admin."""
@@ -152,6 +156,15 @@ class TelegramBot:
                         self.handle_update(u)
                     except Exception:  # noqa: BLE001
                         log.exception("update failed")
+            except TelegramAuthError as e:
+                # The token worked so far and is rejected now (revoked, or the bot was
+                # deleted). Nothing can be sent or received until .env is fixed; say it
+                # once, then stop. The watcher keeps looking and saving photos.
+                log.error("Telegram rejected the bot token (%s). Put a new one in .env and "
+                          "run: docker compose up -d", e)
+                if self._on_auth_error:
+                    self._on_auth_error()
+                threading.Event().wait()
             except Exception as e:  # noqa: BLE001
                 log.warning("telegram poll failed: %s", e)
                 time.sleep(10)

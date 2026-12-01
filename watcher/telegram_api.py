@@ -9,6 +9,19 @@ import urllib.request
 import uuid
 
 
+class TelegramError(RuntimeError):
+    """A Bot API call failed. `code` is the HTTP status (None for network errors);
+    `retry_after` the seconds Telegram asked us to wait (None otherwise)."""
+
+    def __init__(self, method, detail, code=None, retry_after=None):
+        super().__init__(f"telegram {method}: {detail}")
+        self.method, self.code, self.retry_after = method, code, retry_after
+
+
+class TelegramAuthError(TelegramError):
+    """HTTP 401: the token is not accepted. Nothing can be sent or received until it is replaced."""
+
+
 class TelegramAPI:
     def __init__(self, token):
         self._base = f"https://api.telegram.org/bot{token}/"
@@ -25,13 +38,27 @@ class TelegramAPI:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)["result"]
         except urllib.error.HTTPError as e:
-            try:
-                desc = json.load(e).get("description", "")
-            except Exception:  # noqa: BLE001
-                desc = ""
-            raise RuntimeError(f"telegram {method}: HTTP {e.code} {desc}") from None
+            with e:
+                try:
+                    error = json.load(e)
+                except (OSError, ValueError):
+                    error = {}
+            if not isinstance(error, dict):
+                error = {}
+            desc = error.get("description", "")
+            if e.code == 401:
+                raise TelegramAuthError(method, f"HTTP 401 {desc}") from None
+            retry = (error.get("parameters") or {}).get("retry_after")
+            raise TelegramError(method, f"HTTP {e.code} {desc}", code=e.code,
+                                retry_after=retry) from None
         except urllib.error.URLError as e:
-            raise RuntimeError(f"telegram {method}: {e.reason}") from None
+            raise TelegramError(method, str(e.reason)) from None
+        except OSError:
+            raise TelegramError(method, "connection interrupted or timed out") from None
+
+    def get_me(self):
+        """The bot's own account; also proves the token works."""
+        return self.call("getMe")
 
     def send(self, chat, text, reply_to=None, buttons=None):
         """`buttons`: rows of (label, callback_data) shown under the message."""
