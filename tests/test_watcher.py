@@ -155,9 +155,7 @@ class Base(unittest.TestCase):
 
     def run_requested_check(self):
         """What Watcher.run_forever does after /check or /on set the event."""
-        by, self.w._manual_by = self.w._manual_by, None
-        record, self.w._record_next = self.w._record_next, False
-        self.w._check(True, by, record)
+        self.assertTrue(self.w._run_next_check())
         return self.api.take()
 
     def to(self, out, chat):
@@ -165,6 +163,12 @@ class Base(unittest.TestCase):
 
 
 class CoreTests(Base):
+    def test_archive_failure_does_not_suppress_person_alert(self):
+        self.cam.mode = "person"
+        self.w.alert_dir.write_text("not a directory")
+        self.w._check(False)
+        self.assertEqual(self.api.take()[0]["kind"], "photo")
+
     def test_named_camera_appears_in_shared_alert(self):
         self.cam.mode = "person"
         self.make_watcher(camera_name="Front door")._check(False)
@@ -400,8 +404,7 @@ class SharedStateTests(Base):
         out = self.say(BOB, "/on", "Bob")
         self.assertIn("Bob turned watching ON", self.to(out, SARA)[0]["text"])
         self.assertTrue(self.w._check_now.is_set())
-        by, self.w._manual_by = self.w._manual_by, None
-        self.w._check(True, by)
+        self.w._run_next_check()
         out = self.api.take()
         self.assertEqual([m["chat"] for m in out], [BOB])
         self.assertIn("nobody seen", out[0]["text"])
@@ -434,10 +437,20 @@ class SharedStateTests(Base):
 
     def test_manual_check_result_only_to_requester(self):
         self.w.request_check(by=self.members.list("members")[0])
-        by, self.w._manual_by = self.w._manual_by, None
-        self.w._check(True, by)
+        self.w._run_next_check()
         out = self.api.take()
         self.assertEqual([m["chat"] for m in out], [SARA])
+
+    def test_off_cancels_pending_on_check_but_allows_explicit_check(self):
+        self.w.disable()
+        self.w.enable()
+        self.w.disable()
+        self.assertFalse(self.w._run_next_check())
+        self.assertIsNone(self.w.status().last)
+        self.assertTrue(self.w.request_check(video=False))
+        self.assertFalse(self.w.request_check(video=False))
+        self.assertTrue(self.w._run_next_check())
+        self.assertIsNotNone(self.w.status().last)
 
 
 class CheckVideoTests(Base):

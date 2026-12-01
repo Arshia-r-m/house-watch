@@ -8,3 +8,7 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Changing the Python minor version also requires new wheel hashes.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

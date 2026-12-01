@@ -241,7 +241,8 @@ class TelegramBot:
                 self._reply(chat, f"Watching is already ON{self._since()}.")
         elif cmd == "/off":
             if w.disable(by=person):
-                self._reply(chat, "💤 Watching OFF: no camera checks and no messages until /on. "
+                self._reply(chat, "💤 Watching OFF: no new automatic camera checks. "
+                                  "A check already started can finish, and /check still works. "
                                   "Everyone has been told.")
             else:
                 self._reply(chat, f"Watching is already OFF{self._since()}.")

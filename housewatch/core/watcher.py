@@ -152,10 +152,10 @@ class Watcher:
         self.alert_dir = Path(data_dir) / "alerts"
 
         self._lock = threading.Lock()          # one check at a time
-        self._state_lock = threading.Lock()    # one on/off change at a time
+        self._state_lock = threading.Lock()    # guard the enabled state and pending check
         self._check_now = threading.Event()    # set by request_check() and enable()
-        self._manual_by = None                 # who asked for the pending manual check
-        self._record_next = False              # attach a video to the next check (/check)
+        self._pending_check = None             # (requester, record video, explicit /check)
+        self._check_claimed = False
         state = self._load_state()
         self.enabled = state.get("enabled", True)
         self.changed_by = state.get("changed_by")
@@ -170,10 +170,10 @@ class Watcher:
         """Start watching and check right away. False if it was already on."""
         if not self._switch(True, by):
             return False
-        self._period = Period()
-        if in_window(self._window):
-            self._manual_by = by   # the first check's result goes to whoever switched on
-            self._check_now.set()
+        with self._state_lock:
+            if self.enabled and in_window(self._window) and self._pending_check is None:
+                self._pending_check = (by, False, False)
+                self._check_now.set()
         return True
 
     def disable(self, by=None):
@@ -183,12 +183,14 @@ class Watcher:
     def request_check(self, by=None, video=True):
         """Check now, even when disabled, with a video of it unless `video=False`.
         False if a check is already running."""
-        if self._lock.locked():
-            return False
-        self._manual_by = by
-        self._record_next = video
-        self._check_now.set()
-        return True
+        with self._state_lock:
+            if self._check_claimed or self._lock.locked():
+                return False
+            if self._pending_check is not None and self._pending_check[2]:
+                return False
+            self._pending_check = (by, video, True)
+            self._check_now.set()
+            return True
 
     def status(self) -> Status:
         outside_schedule = not in_window(self._window)
@@ -196,7 +198,7 @@ class Watcher:
             enabled=self.enabled,
             changed_by=self.changed_by,
             changed_at=self.changed_at,
-            busy=self._lock.locked(),
+            busy=self._check_claimed or self._lock.locked(),
             last=self._last,
             next_check_in=(max(0, int(self._next_at - time.time()))
                            if self.enabled and not outside_schedule else None),
@@ -211,31 +213,60 @@ class Watcher:
     def run_forever(self):
         self._notify("started", self.enabled)
         while True:
-            manual = self._check_now.wait(max(0.0, self._next_at - time.time()))
-            self._check_now.clear()
+            self._check_now.wait(max(0.0, self._next_at - time.time()))
             if self._on_loop:
                 self._on_loop()
-            by, self._manual_by = self._manual_by, None
-            record, self._record_next = self._record_next, False
-            if manual or (self.enabled and in_window(self._window)):
-                try:
-                    self._check(manual, by, record)
-                except Exception:  # noqa: BLE001
-                    log.exception("check crashed")
+            try:
+                manual = self._run_next_check()
+            except Exception:
+                log.exception("check crashed")
+                manual = False
             if not manual or time.time() >= self._next_at:
                 self._next_at = time.time() + self.check_interval
             self._maybe_summary()
             self._prune_alerts()
 
     # -- internals --
+    def _run_next_check(self):
+        check = self._claim_check()
+        if check is None:
+            return False
+        try:
+            self._check(*check)
+            return check[0]
+        finally:
+            with self._state_lock:
+                self._check_claimed = False
+
+    def _claim_check(self):
+        with self._state_lock:
+            self._check_now.clear()
+            pending, self._pending_check = self._pending_check, None
+            scheduled = self.enabled and in_window(self._window)
+            explicit = pending is not None and pending[2]
+            if not (scheduled or explicit):
+                return None
+            self._check_claimed = True
+            if pending is None:
+                return False, None, False
+            by, record, _ = pending
+            return True, by, record
+
     def _switch(self, enabled, by):
         with self._state_lock:
             if self.enabled == enabled:
                 return False
+            changed_by = str(by) if by is not None else None
+            changed_at = time.time()
+            self._save_state(enabled, changed_by, changed_at)
             self.enabled = enabled
-            self.changed_by = str(by) if by is not None else None
-            self.changed_at = time.time()
-            self._save_state()
+            self.changed_by = changed_by
+            self.changed_at = changed_at
+            if enabled:
+                self._period = Period()
+            elif self._pending_check is not None and not self._pending_check[2]:
+                self._pending_check = None
+                self._check_now.clear()
         log.info("watching %s by %s", "ON" if enabled else "OFF", self.changed_by)
         self._notify("watching_changed", enabled, by)
         return True
@@ -280,8 +311,11 @@ class Watcher:
     def _alert(self, r):
         t, img, dets = r.best
         marked = annotate(img, dets)
-        self.alert_dir.mkdir(parents=True, exist_ok=True)
-        (self.alert_dir / f"{r.at:%Y-%m-%d_%H%M%S_%f}.jpg").write_bytes(to_jpeg(marked))
+        try:
+            self.alert_dir.mkdir(parents=True, exist_ok=True)
+            (self.alert_dir / f"{r.at:%Y-%m-%d_%H%M%S_%f}.jpg").write_bytes(to_jpeg(marked))
+        except OSError:
+            log.exception("Could not save the alert locally; continuing notification delivery")
         now = time.monotonic()
         if now - self._last_broadcast < self._alert_cooldown:
             log.info("person broadcast suppressed during alert cooldown")
@@ -319,8 +353,13 @@ class Watcher:
     def _prune_alerts(self):
         cutoff = time.time() - self.keep_alert_days * 86400
         for f in self.alert_dir.glob("*.jpg"):
-            if f.stat().st_mtime < cutoff:
-                f.unlink(missing_ok=True)
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink(missing_ok=True)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                log.exception("Could not prune an alert photo")
 
     def _load_state(self):
         try:
@@ -340,8 +379,8 @@ class Watcher:
             log.warning("Unreadable or invalid state.json; scheduled watching is OFF until explicitly enabled")
             return {"enabled": False}
 
-    def _save_state(self):
+    def _save_state(self, enabled, changed_by, changed_at):
         tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"enabled": self.enabled, "changed_by": self.changed_by,
-                                   "changed_at": self.changed_at}))
+        tmp.write_text(json.dumps({"enabled": enabled, "changed_by": changed_by,
+                                   "changed_at": changed_at}))
         tmp.replace(self.state_file)
