@@ -22,6 +22,18 @@ def _number(name, default, *, maximum=None, positive=False):
     return value
 
 
+def _flag(name, default):
+    """Parse a boolean setting; a blank value uses the default."""
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise SystemExit(f"{name} must be true or false")
+
+
 # go2rtc (the camera)
 GO2RTC_URL = os.environ.get("GO2RTC_URL", "http://go2rtc:1984")
 GO2RTC_USER = os.environ.get("GO2RTC_USER", "")       # empty when go2rtc asks for no user
@@ -30,6 +42,7 @@ STREAM = os.environ.get("STREAM", "").strip()         # the go2rtc stream to loo
 
 # local vision-language model (llama.cpp server)
 LLM_URL = os.environ.get("LLM_URL", "http://llm:8080")
+DESCRIBE = _flag("DESCRIBE", False)
 
 # person detector
 MODEL_XML = os.environ.get("MODEL_XML", "/models/yolo26n_openvino_model/yolo26n.xml")

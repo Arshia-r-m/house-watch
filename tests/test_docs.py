@@ -17,13 +17,17 @@ KEY = r"[A-Z][A-Z0-9_]*"
 def config_defaults():
     source = ast.parse(Path(config.__file__).read_text())
     return {
-        node.args[0].value: str(node.args[1].value)
+        node.args[0].value: format_default(node.args[1].value)
         for node in ast.walk(source)
         if isinstance(node, ast.Call)
-        and ast.unparse(node.func) in ("os.environ.get", "_number")
+        and ast.unparse(node.func) in ("os.environ.get", "_number", "_flag")
         and len(node.args) >= 2
         and all(isinstance(arg, ast.Constant) for arg in node.args[:2])
     }
+
+
+def format_default(value):
+    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def repo_file(name):
@@ -53,13 +57,14 @@ class SettingsDocsTests(unittest.TestCase):
     def test_nothing_dead_is_documented(self):
         compose = repo_file("compose.yml")
         read_by_compose = set(re.findall(rf"\$\{{({KEY})", compose.read_text())) if compose else set()
-        self.assertEqual(self.documented - self.defaults.keys() - read_by_compose, set(),
+        # Compose reads COMPOSE_PROFILES directly, without interpolation.
+        self.assertEqual(self.documented - self.defaults.keys() - read_by_compose - {"COMPOSE_PROFILES"}, set(),
                          "in .env.example but read by neither config.py nor compose.yml")
 
     def test_defaults_in_the_template_match_the_code(self):
-        """A commented `#NAME=value` must show the value the code uses when NAME is unset."""
+        """The template must show the defaults used by config.py."""
         mismatches = []
-        for name, value in re.findall(rf"^#({KEY})=(.*)$", self.text, re.M):
+        for name, value in re.findall(rf"^#?({KEY})=(.*)$", self.text, re.M):
             if name in self.defaults and self.defaults[name] != value:
                 mismatches.append(f"{name}: template says {value!r}, code defaults to {self.defaults[name]!r}")
         self.assertEqual(mismatches, [])

@@ -64,6 +64,7 @@ class PersonAlert:
     frames_with_people: int
     frames: int
     confidence: float        # best person score, 0-1
+    described: bool          # whether a description will follow
 
 
 @dataclass
@@ -292,7 +293,10 @@ class Watcher:
         (self.alert_dir / f"{r.at:%Y-%m-%d_%H%M%S}.jpg").write_bytes(to_jpeg(marked))
         ref = self._notify("person_alert", PersonAlert(
             seen_at=t, photo=to_jpeg(marked, 1280), people=len(dets),
-            frames_with_people=len(r.hits), frames=r.frames, confidence=r.confidence))
+            frames_with_people=len(r.hits), frames=r.frames, confidence=r.confidence,
+            described=self.describer is not None))
+        if self.describer is None:    # description switched off (DESCRIBE=false)
+            return
         try:
             text, error = self.describer.describe(img), None
         except Exception as e:  # noqa: BLE001
