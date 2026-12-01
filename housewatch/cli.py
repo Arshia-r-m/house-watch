@@ -14,6 +14,7 @@ import logging
 import sys
 import threading
 import time
+from urllib.error import HTTPError
 
 from housewatch import heartbeat
 from housewatch.camera.camera import CameraError, build_camera
@@ -57,17 +58,36 @@ def test_once(settings: Settings, parts, describe):
         if dets and (best is None or dets[0].score > best[1][0].score):
             best = (img, dets)
     if not cap.frames:
-        return
+        log.error("No usable camera frames")
+        return 1
     img, dets = best or (cap.frames[-1][1], [])
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     print(f"saved {settings.data_dir / 'test.jpg'}")
     (settings.data_dir / "test.jpg").write_bytes(to_jpeg(annotate(img, dets)))
-    if describe:
-        if describer is None:
-            print("no description: off (DESCRIBE=false in .env)")
-            return
+    if describe and describer is None:
+        print("no description: off (DESCRIBE=false in .env)")
+    elif describe:
         t1 = time.monotonic()
         print("description:", describer.describe(img), f"({time.monotonic() - t1:.0f}s")
+    return 0
+
+
+def check_camera(camera):
+    """Fetch one snapshot without retaining or uploading it."""
+    try:
+        image = camera.grab()
+    except CameraError as error:
+        log.error("%s", error)
+        return 1
+    except HTTPError as error:
+        with error:
+            log.error("Camera returned HTTP %s; check STREAM, camera credentials and snapshot access", error.code)
+        return 1
+    except (OSError, ValueError):
+        log.error("Could not read a camera snapshot; check GO2RTC_URL and STREAM")
+        return 1
+    log.info("Read a %s×%s camera snapshot", *image.size)
+    return 0
 
 
 def idle(reason):
@@ -144,6 +164,7 @@ def parser() -> argparse.ArgumentParser:
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--doctor", action="store_true",
                       help="check storage, detector, camera and notification setup; send nothing")
+    mode.add_argument("--check-camera", action="store_true", help="verify one snapshot without saving it")
     mode.add_argument("--once", action="store_true",
                    help="one test check printed to the console, no Telegram; writes test.jpg "
                         "to the data folder")
@@ -159,7 +180,7 @@ def main(argv=None) -> int:
     try:
         settings = load_settings()
     except SettingsError as e:
-        if not (args.once or args.doctor):
+        if not (args.once or args.doctor or args.check_camera):
             idle(str(e))
         log.error("%s", e)
         return 2
@@ -167,15 +188,16 @@ def main(argv=None) -> int:
         return run_doctor(settings, camera_factory=build_camera, detector_factory=PersonDetector,
                           telegram_factory=TelegramAPI)
     try:
+        if args.check_camera:
+            return check_camera(build_camera(settings))
         parts = wire(settings)
     except CameraError as error:
-        if not args.once:
+        if not (args.once or args.check_camera):
             idle(str(error))
         log.error("%s", error)
         return 2
     if args.once:
-        test_once(settings, parts, args.describe)
-        return 0
+        return test_once(settings, parts, args.describe)
     serve(settings, parts)
 
 

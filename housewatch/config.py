@@ -6,6 +6,7 @@ and .env). Each field reads the variable with the same name in upper case.
 that the two agree.
 """
 import json
+import math
 import os
 from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
@@ -35,7 +36,7 @@ class Settings:
 
     # description: a local vision-language model behind an OpenAI-style API
     llm_url: str = "http://llm:8080"
-    describe: bool = True                    # describe the person in alert photos
+    describe: bool = False                   # describe the person in alert photos
     llm_extra_body: dict = field(default_factory=lambda: dict(DEFAULT_EXTRA_BODY))
 
     # schedule
@@ -81,7 +82,7 @@ def _read(name, text, kind):
     except ValueError:
         want = {bool: "true or false", dict: "a JSON object", float: "a number",
                 int: "a whole number", Path: "a path", str: "text"}[kind]
-        raise SettingsError(f"{name}={text!r} in .env is not {want}") from None
+        raise SettingsError(f"{name} in .env must be {want}") from None
 
 
 def load_settings(env=None):
@@ -102,6 +103,16 @@ def load_settings(env=None):
         parse_window(settings.watch_schedule)
     except ValueError as error:
         raise SettingsError(str(error)) from None
+    for name in ("check_interval", "capture_seconds", "frame_every", "summary_interval",
+                 "detector_threads"):
+        value = getattr(settings, name)
+        if not math.isfinite(value) or value <= 0:
+            raise SettingsError(f"{name.upper()} must be finite and greater than zero")
+    for name, maximum in (("dark_level", 255), ("min_conf", 1)):
+        if not 0 <= getattr(settings, name) <= maximum:
+            raise SettingsError(f"{name.upper()} must be between 0 and {maximum}")
+    if settings.keep_alert_days < 0:
+        raise SettingsError("KEEP_ALERT_DAYS must be nonnegative")
     return settings
 
 

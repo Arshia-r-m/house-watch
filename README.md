@@ -11,7 +11,7 @@ or when the laptop suspends.
 
 ## Quick start: Linux + built-in or USB webcam
 
-Use Docker with Compose **2.24+**, `curl`, and `sha256sum`. The current runtime
+Use Docker with Compose **2.24+**, `curl`, `sha256sum`, and Python 3. The current runtime
 has been tested on Linux x86-64; arm64 and Docker Desktop are not yet verified.
 
 1. Clone this repository and run `sh scripts/install.sh` from the project
