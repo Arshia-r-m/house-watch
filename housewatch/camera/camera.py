@@ -29,7 +29,7 @@ class Camera:
         self.url = f"{url}/api/frame.jpeg?src={urllib.parse.quote(stream)}"
         self.clip_url = f"{url}/api/stream.mp4?src={urllib.parse.quote(stream)}&video=h264"
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
-        self.headers = {"Authorization": f"Basic {token}"}
+        self.authorization = f"Basic {token}" if user or password else None
         self.dark_level = dark_level
 
     def grab(self):
@@ -49,10 +49,10 @@ class Camera:
                            timeout=seconds + 30, limit=45_000_000)
 
     def _fetch(self, url, endpoint, *, timeout, limit):
-        req = urllib.request.Request(url)
-        for name, value in self.headers.items():
-            req.add_unredirected_header(name, value)
         try:
+            req = urllib.request.Request(url)
+            if self.authorization:
+                req.add_unredirected_header("Authorization", self.authorization)
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = r.read(limit + 1)
         except urllib.error.HTTPError as error:
