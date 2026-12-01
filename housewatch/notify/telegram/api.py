@@ -38,9 +38,12 @@ class TelegramAPI:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)["result"]
         except urllib.error.HTTPError as e:
-            try:
-                error = json.load(e)
-            except Exception:  # noqa: BLE001
+            with e:
+                try:
+                    error = json.load(e)
+                except (OSError, ValueError):
+                    error = {}
+            if not isinstance(error, dict):
                 error = {}
             desc = error.get("description", "")
             if e.code == 401:
@@ -50,6 +53,8 @@ class TelegramAPI:
                                 retry_after=retry) from None
         except urllib.error.URLError as e:
             raise TelegramError(method, str(e.reason)) from None
+        except OSError:
+            raise TelegramError(method, "connection interrupted or timed out") from None
 
     def get_me(self):
         """The bot's own account; also proves the token works."""

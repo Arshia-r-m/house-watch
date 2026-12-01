@@ -329,10 +329,12 @@ class Watcher:
                 raise ValueError
             if state.get("changed_at") is not None and type(state["changed_at"]) not in (int, float):
                 raise ValueError
+            if state.get("changed_at") is not None:
+                datetime.fromtimestamp(state["changed_at"])
             return state
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError):
+        except (OSError, OverflowError, ValueError):
             log.warning("Unreadable or invalid state.json; scheduled watching is OFF until explicitly enabled")
             return {"enabled": False}
 
