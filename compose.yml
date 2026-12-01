@@ -27,6 +27,15 @@ services:
       HOME: /tmp
       GO2RTC_USER: ${GO2RTC_USER:-}
       GO2RTC_PASSWORD: ${GO2RTC_PASSWORD:-}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        test -n "$$GO2RTC_USER" && test -n "$$GO2RTC_PASSWORD" || {
+          echo 'Set GO2RTC_USER and GO2RTC_PASSWORD for the bundled camera API' >&2
+          exit 1
+        }
+        exec go2rtc -config /config/go2rtc.yaml
     volumes:
       - ./deploy/go2rtc.yaml:/config/go2rtc.yaml:ro
     networks: [camera]

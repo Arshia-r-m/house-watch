@@ -33,13 +33,14 @@ class OutboxTests(unittest.TestCase):
         self.box.enqueue("42", b"test photo", "caption")
         self.api.photo.side_effect = TelegramError("sendPhoto", "rate limit", code=429, retry_after=20)
         self.box.deliver_one()
+        self.box.enqueue("42", b"second photo", "caption")
         self.now += 19
         self.assertFalse(self.box.deliver_one())
         self.now += 1
         self.api.photo.side_effect = None
         self.assertTrue(self.box.deliver_one())
         self.assertEqual(self.api.photo.call_count, 2)
-        self.assertEqual(self.box.count(), 0)
+        self.assertEqual(self.box.count(), 1)
 
     def test_expired_and_revoked_recipients_are_not_sent(self):
         self.box.enqueue("42", b"test photo", "caption")
