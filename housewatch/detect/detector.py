@@ -12,14 +12,16 @@ class PersonDetector:
     SIZE = 640
 
     def __init__(self, model_xml, min_conf=0.5, threads=2):
-        import numpy as np
         import openvino as ov
 
         core = ov.Core()
         # 2 threads: a frame takes ~45 ms; no need to occupy the whole CPU
         self.model = core.compile_model(model_xml, "CPU",
                                         {"INFERENCE_NUM_THREADS": str(threads)})
+        if len(self.model.outputs) != 1:
+            raise ValueError("Expected one YOLO26n output; see deploy/models.md")
         self.out = self.model.output(0)
+        validate_output_shape(self.out.partial_shape)
         self.min_conf = min_conf
 
     def detect(self, img):
@@ -34,8 +36,7 @@ class PersonDetector:
         canvas.paste(img.resize((nw, nh), Image.BILINEAR), (px, py))
         x = np.asarray(canvas, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0
         p = self.model([x])[self.out][0]  # (84, 8400): cx, cy, w, h, 80 class scores
-        if p.shape[0] < p.shape[1]:
-            p = p.T                       # -> (8400, 84)
+        p = p.T                           # -> (8400, 84)
         scores = p[:, 4]                  # class 0 = person
         keep = scores >= self.min_conf
         if not keep.any():
@@ -47,3 +48,11 @@ class PersonDetector:
         y2 = (b[:, 1] + b[:, 3] / 2 - py) / s
         boxes = np.stack([x1, y1, x2, y2], 1).clip(0, [w, h, w, h])
         return [Detection(float(sc[i]), tuple(boxes[i].tolist())) for i in nms(boxes, sc)]
+
+
+def validate_output_shape(shape):
+    if not shape.is_static or tuple(shape.to_shape()) != (1, 84, 8400):
+        raise ValueError(
+            f"Unsupported detector output {shape}; expected [1,84,8400]. "
+            "Export YOLO26n without end-to-end mode or NMS (see deploy/models.md)."
+        )
