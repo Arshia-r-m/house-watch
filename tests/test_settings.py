@@ -22,6 +22,7 @@ class ConfigValidationTests(unittest.TestCase):
         cases = {
             "CHECK_INTERVAL": "0",
             "CAPTURE_SECONDS": "-1",
+            "DETECTOR_THREADS": "0",
             "FRAME_EVERY": "0",
             "SUMMARY_INTERVAL": "not-a-number",
             "MIN_CONF": "nan",

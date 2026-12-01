@@ -32,9 +32,9 @@ services:
       - --port
       - "8080"
       - -c
-      - "4096"                           # context size in tokens (default: model's 262144, far too much RAM)
+      - ${LLM_CTX:-4096}                 # context size in tokens (default: model's 262144, far too much RAM)
       - -t
-      - "4"                              # CPU threads (default: all cores); leaves room for other services
+      - ${LLM_THREADS:-4}                # CPU threads (default: all cores); leaves room for other services
       - --parallel
       - "1"                              # one request at a time (default: auto/4)
       - --cache-ram
@@ -45,8 +45,8 @@ services:
     volumes:
       - ./models:/models:ro
     networks: [internal]
-    mem_limit: 3g                    # hard cap; the model needs ~2.5 GB while active
-    cpus: 4                          # never more than 4 CPU cores
+    mem_limit: ${LLM_MEM:-3g}        # hard cap; the model needs ~2.5 GB while active
+    cpus: ${LLM_CPUS:-4}             # most it may ever use (see "Resources" in .env.example)
 
   # The watcher: capture, detect, alert, Telegram bot (watcher/*.py, entry point main.py).
   watcher:
@@ -80,8 +80,8 @@ services:
       retries: 3                      # 3 missed checks in a row, so a long check is not a false alarm
       start_period: 120s
     networks: [internal, egress, go2rtc]
-    mem_limit: 768m
-    cpus: 2
+    mem_limit: ${WATCHER_MEM:-768m}
+    cpus: ${WATCHER_CPUS:-2}
     depends_on: [llm]
 
 networks:

@@ -94,7 +94,7 @@ def main():
                     config.STREAM, config.DARK_LEVEL)
     if camera_only:
         return check_camera(camera)
-    detector = PersonDetector(config.MODEL_XML, config.MIN_CONF)
+    detector = PersonDetector(config.MODEL_XML, config.MIN_CONF, threads=config.DETECTOR_THREADS)
     describer = Describer(config.LLM_URL)
 
     if once:
