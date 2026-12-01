@@ -24,20 +24,22 @@ class Camera:
         self.url = f"{url}/api/frame.jpeg?src={urllib.parse.quote(stream)}"
         self.clip_url = f"{url}/api/stream.mp4?src={urllib.parse.quote(stream)}&video=h264"
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
-        self.headers = {"Authorization": f"Basic {token}"}
+        self.authorization = f"Basic {token}" if user or password else None
         self.dark_level = dark_level
 
     def grab(self):
         """One frame as a PIL image. go2rtc starts the webcam on demand."""
-        req = urllib.request.Request(self.url, headers=self.headers)
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return Image.open(io.BytesIO(r.read())).convert("RGB")
+        return Image.open(io.BytesIO(self._fetch(self.url, timeout=15))).convert("RGB")
 
     def record(self, seconds):
         """`seconds` of video as MP4 bytes (H.264, no sound; ~0.85 MB/s at 720p)."""
-        req = urllib.request.Request(f"{self.clip_url}&duration={int(seconds)}",
-                                     headers=self.headers)
-        with urllib.request.urlopen(req, timeout=seconds + 30) as r:
+        return self._fetch(f"{self.clip_url}&duration={int(seconds)}", timeout=seconds + 30)
+
+    def _fetch(self, url, *, timeout):
+        req = urllib.request.Request(url)
+        if self.authorization:
+            req.add_unredirected_header("Authorization", self.authorization)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read()
 
     def capture(self, seconds, every):
