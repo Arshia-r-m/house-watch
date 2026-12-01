@@ -27,7 +27,7 @@ class TextNotifierTests(unittest.TestCase):
     def test_ntfy_sends_text_and_never_sends_the_photo_or_description(self):
         with patch("urllib.request.urlopen", return_value=io.BytesIO()) as send:
             sink = TextNotifier("https://example.test/topic", token="token")
-            sink.person_alert(Mock(seen_at="02:23:00", photo=b"private frame"))
+            sink.person_alert(Mock(seen_at="02:23:00", camera_name="", photo=b"private frame"))
             sink.person_description(None, "private description", None)
             sink.manual_result(Mock(), Mock())
         send.assert_called_once()

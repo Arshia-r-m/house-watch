@@ -45,7 +45,8 @@ class TextNotifier:
         self._send("watching_changed", f"Monitoring {'on' if enabled else 'off'}.")
 
     def person_alert(self, alert):
-        self._send("person_detected", f"Person detected at {alert.seen_at}.")
+        location = f" ({alert.camera_name})" if alert.camera_name else ""
+        self._send("person_detected", f"Person detected{location} at {alert.seen_at}.")
 
     def person_description(self, ref, text, error):
         pass

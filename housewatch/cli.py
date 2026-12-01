@@ -160,7 +160,7 @@ def serve(settings: Settings, parts):
         frame_every=settings.frame_every, summary_interval=settings.summary_interval,
         data_dir=settings.data_dir, keep_alert_days=settings.keep_alert_days,
         on_loop=beat.touch, watch_schedule=settings.watch_schedule,
-        alert_cooldown=settings.alert_cooldown)
+        alert_cooldown=settings.alert_cooldown, camera_name=settings.camera_name)
     log.info("started: watching %s, every %ss, %d notification channel(s), description %s",
              "ON" if watcher.enabled else "OFF", settings.check_interval, len(sinks),
              "on" if describer else "off")
