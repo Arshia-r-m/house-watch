@@ -6,12 +6,14 @@ CAPTURE_SECONDS s, detect people (YOLO26n), alert with a photo and a local-model
 description (Qwen3.5-2B) via Telegram; hourly all-clear when nobody was seen.
 
   python main.py                     normal service
+  python main.py --check-camera     verify the configured stream and read one frame
   python main.py --once [--describe] one test check, no Telegram; writes DATA_DIR/test.jpg
 """
 import logging
 import sys
 import threading
 import time
+from urllib.error import HTTPError
 
 import config
 from camera import Camera
@@ -42,12 +44,31 @@ def test_once(camera, detector, describer, describe):
         if dets and (best is None or dets[0].score > best[1][0].score):
             best = (img, dets)
     if not cap.frames:
-        return
+        log.error("No usable camera frames")
+        return 1
     img, dets = best or (cap.frames[-1][1], [])
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     (config.DATA_DIR / "test.jpg").write_bytes(to_jpeg(annotate(img, dets)))
     if describe:
         t1 = time.monotonic()
         print("description:", describer.describe(img), f"({time.monotonic() - t1:.0f}s)")
+    return 0
+
+
+def check_camera(camera):
+    """Read one snapshot without loading the models, saving media or using Telegram."""
+    try:
+        image = camera.grab()
+    except HTTPError as error:
+        with error:
+            log.error("Camera returned HTTP %s; check STREAM, camera credentials and snapshot access",
+                      error.code)
+        return 1
+    except (OSError, ValueError):
+        log.error("Could not read a camera snapshot; check GO2RTC_URL and the configured stream")
+        return 1
+    log.info("Read a %s×%s camera snapshot", *image.size)
+    return 0
 
 
 def idle(reason):
@@ -60,16 +81,24 @@ def idle(reason):
 def main():
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format="%(asctime)s %(levelname)s %(message)s")
-    if not config.STREAM and "--once" not in sys.argv:
-        idle("STREAM is not set in .env (the name of the go2rtc stream to look through)")
+    once = "--once" in sys.argv
+    camera_only = "--check-camera" in sys.argv
+    if not config.STREAM:
+        message = "STREAM is not set in .env (the name of the go2rtc stream to look through)"
+        if once or camera_only:
+            log.error("%s", message)
+            return 2
+        idle(message)
+        return
     camera = Camera(config.GO2RTC_URL, config.GO2RTC_USER, config.GO2RTC_PASSWORD,
                     config.STREAM, config.DARK_LEVEL)
+    if camera_only:
+        return check_camera(camera)
     detector = PersonDetector(config.MODEL_XML, config.MIN_CONF)
     describer = Describer(config.LLM_URL)
 
-    if "--once" in sys.argv:
-        test_once(camera, detector, describer, "--describe" in sys.argv)
-        return
+    if once:
+        return test_once(camera, detector, describer, "--describe" in sys.argv)
 
     if not config.TELEGRAM_BOT_TOKEN:
         idle("TELEGRAM_BOT_TOKEN is not set in .env in the project folder (start from .env.example)")
@@ -101,4 +130,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
