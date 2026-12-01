@@ -42,6 +42,16 @@ class CameraHTTPTests(unittest.TestCase):
 
 
 class AlternativeSourceTests(unittest.TestCase):
+    def test_identical_live_frames_mark_coverage_incomplete_when_enabled(self):
+        camera = build_camera(Settings(stream="webcam", detect_stale_frames=True))
+        frame = Image.new("RGB", (40, 30), "white")
+        with patch.object(camera, "grab", return_value=frame):
+            first = camera.capture(0.05, 1)
+            repeated = camera.capture(0.05, 1)
+        self.assertEqual(len(first.frames), 1)
+        self.assertFalse(repeated.frames)
+        self.assertIn("identical frame", repeated.error)
+
     def test_snapshot_takes_priority_over_go2rtc(self):
         source = build_camera(Settings(camera_source="https://example.test/frame", stream="legacy"))
         buf = io.BytesIO()

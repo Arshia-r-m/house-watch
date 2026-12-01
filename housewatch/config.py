@@ -29,6 +29,7 @@ class Settings:
     stream: str = ""                         # the go2rtc stream to look through (required)
     camera_source: str = ""                  # optional HTTP snapshot or file URI
     dark_level: float = 12.0                 # mean brightness (0-255) below which a frame is skipped
+    detect_stale_frames: bool = False         # flag exact repeats from live sources, not fixtures
 
     # person detector
     model_xml: str = "/models/yolo26n_openvino_model/yolo26n.xml"

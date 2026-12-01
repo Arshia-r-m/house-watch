@@ -1,5 +1,6 @@
 """Camera sources and their shared frame sampler."""
 import base64
+import hashlib
 import io
 import time
 import urllib.error
@@ -28,6 +29,8 @@ class CameraError(RuntimeError):
 class SamplingCamera:
     def __init__(self, dark_level):
         self.dark_level = dark_level
+        self.detect_stale_frames = False
+        self._last_frame = None
 
     def record(self, seconds):
         raise CameraError("this source supports snapshots only")
@@ -40,7 +43,14 @@ class SamplingCamera:
             t0 = time.monotonic()
             try:
                 img = self.grab()
-                if np.asarray(img.convert("L")).mean() < self.dark_level:
+                stale = False
+                if self.detect_stale_frames:
+                    signature = (img.size, hashlib.blake2s(img.tobytes()).digest())
+                    stale = signature == self._last_frame
+                    self._last_frame = signature
+                if stale:
+                    cap.error = "camera repeated an identical frame; coverage is incomplete"
+                elif np.asarray(img.convert("L")).mean() < self.dark_level:
                     cap.dark += 1
                 else:
                     cap.frames.append((datetime.now().strftime("%H:%M:%S"), img))
@@ -157,12 +167,16 @@ def validate_http_url(url, setting):
 def build_camera(settings):
     source = settings.camera_source
     if source.startswith(("http://", "https://")):
-        return SnapshotCamera(source, settings.dark_level)
+        camera = SnapshotCamera(source, settings.dark_level)
+        camera.detect_stale_frames = settings.detect_stale_frames
+        return camera
     if source.startswith("file:///"):
         return FileCamera(urllib.parse.unquote(source[len("file://"):]), settings.dark_level)
     if source:
         raise CameraError("CAMERA_SOURCE must be an HTTP(S) snapshot URL or file:///absolute/path")
     if not settings.stream:
         raise CameraError("set STREAM for go2rtc or use CAMERA_SOURCE")
-    return Camera(settings.go2rtc_url, settings.go2rtc_user, settings.go2rtc_password,
-                  settings.stream, settings.dark_level)
+    camera = Camera(settings.go2rtc_url, settings.go2rtc_user, settings.go2rtc_password,
+                    settings.stream, settings.dark_level)
+    camera.detect_stale_frames = settings.detect_stale_frames
+    return camera
