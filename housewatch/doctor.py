@@ -34,10 +34,7 @@ def run_doctor(settings, *, camera_factory, detector_factory, telegram_factory):
         return "OpenVINO compiled the configured detector"
 
     def camera():
-        if not settings.stream:
-            raise CheckFailed("set STREAM in .env")
-        source = camera_factory(settings.go2rtc_url, settings.go2rtc_user,
-                                settings.go2rtc_password, settings.stream, settings.dark_level)
+        source = camera_factory(settings)
         img = source.grab()
         return f"received a {img.width}×{img.height} frame"
 

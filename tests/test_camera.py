@@ -1,11 +1,14 @@
 import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 from PIL import Image
 
-from housewatch.camera.camera import Camera, CameraError
+from housewatch.camera.camera import Camera, CameraError, build_camera
+from housewatch.config import Settings
 
 
 class CameraHTTPTests(unittest.TestCase):
@@ -36,3 +39,29 @@ class CameraHTTPTests(unittest.TestCase):
         with patch("urllib.request.urlopen", return_value=io.BytesIO(b"12345")):
             with self.assertRaisesRegex(CameraError, "larger than"):
                 self.camera._fetch(self.camera.url, "/api/frame.jpeg", timeout=1, limit=3)
+
+
+class AlternativeSourceTests(unittest.TestCase):
+    def test_snapshot_takes_priority_over_go2rtc(self):
+        source = build_camera(Settings(camera_source="https://example.test/frame", stream="legacy"))
+        buf = io.BytesIO()
+        Image.new("RGB", (40, 30), "white").save(buf, "PNG")
+        with patch("urllib.request.urlopen", return_value=io.BytesIO(buf.getvalue())) as request:
+            self.assertEqual(source.grab().size, (40, 30))
+            request.assert_called_once_with("https://example.test/frame", timeout=15)
+        with self.assertRaisesRegex(CameraError, "snapshots only"):
+            source.record(20)
+
+    def test_demo_file_goes_through_the_shared_sampler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            photo = Path(directory) / "demo frame.png"
+            Image.new("RGB", (40, 30), "white").save(photo)
+            source = build_camera(Settings(camera_source=photo.as_uri()))
+            capture = source.capture(0.15, 0.5)
+        self.assertIsNone(capture.error)
+        self.assertEqual([image.size for _, image in capture.frames], [(40, 30)])
+
+    def test_unsupported_scheme_does_not_echo_credentials(self):
+        with self.assertRaisesRegex(CameraError, "^CAMERA_SOURCE must be") as error:
+            build_camera(Settings(camera_source="rtsp://secret@example.test"))
+        self.assertNotIn("secret", str(error.exception))

@@ -36,7 +36,7 @@ class ConfigValidationTests(unittest.TestCase):
 class CameraPreflightTests(unittest.TestCase):
     def test_check_does_not_load_detector_or_use_telegram(self):
         with patch.object(cli, "load_settings", return_value=Settings(stream="hall")), \
-             patch.object(cli, "Camera") as camera, \
+             patch.object(cli, "build_camera") as camera, \
              patch.object(cli, "PersonDetector") as detector, \
              patch.object(cli, "TelegramAPI") as telegram:
             camera.return_value.grab.return_value = Image.new("RGB", (20, 10))

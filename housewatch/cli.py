@@ -17,8 +17,7 @@ import time
 from urllib.error import HTTPError
 
 from housewatch import heartbeat
-from housewatch.camera import Camera
-from housewatch.camera.camera import CameraError
+from housewatch.camera.camera import CameraError, build_camera
 from housewatch.config import Settings, SettingsError, load_settings
 from housewatch.core import Watcher
 from housewatch.describe import Describer
@@ -35,8 +34,7 @@ log = logging.getLogger("house-watch")
 def wire(settings: Settings):
     """The parts the core needs, built from the settings: (camera, detector,
     describer). The describer is None when description is switched off."""
-    camera = Camera(settings.go2rtc_url, settings.go2rtc_user, settings.go2rtc_password,
-                    settings.stream, settings.dark_level)
+    camera = build_camera(settings)
     detector = PersonDetector(settings.model_xml, settings.min_conf, settings.detector_threads)
     describer = (Describer(settings.llm_url, extra_body=settings.llm_extra_body)
                  if settings.describe else None)
@@ -177,19 +175,17 @@ def main(argv=None) -> int:
         log.error("%s", e)
         return 2
     if args.doctor:
-        return run_doctor(settings, camera_factory=Camera, detector_factory=PersonDetector,
+        return run_doctor(settings, camera_factory=build_camera, detector_factory=PersonDetector,
                           telegram_factory=TelegramAPI)
-    if not settings.stream:
-        message = "STREAM is not set in .env (the name of the go2rtc stream to look through)"
-        if args.once or args.check_camera:
-            log.error("%s", message)
-            return 2
-        idle(message)
+    try:
+        if args.check_camera:
+            return check_camera(build_camera(settings))
+        parts = wire(settings)
+    except CameraError as error:
+        if not (args.once or args.check_camera):
+            idle(str(error))
+        log.error("%s", error)
         return 2
-    if args.check_camera:
-        return check_camera(Camera(settings.go2rtc_url, settings.go2rtc_user,
-                                   settings.go2rtc_password, settings.stream, settings.dark_level))
-    parts = wire(settings)
     if args.once:
         return test_once(settings, parts, args.describe)
     serve(settings, parts)
