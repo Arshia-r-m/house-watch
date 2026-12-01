@@ -38,9 +38,12 @@ class TelegramAPI:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.load(r)["result"]
         except urllib.error.HTTPError as e:
-            try:
-                error = json.load(e)
-            except Exception:  # noqa: BLE001
+            with e:
+                try:
+                    error = json.load(e)
+                except (OSError, ValueError):
+                    error = {}
+            if not isinstance(error, dict):
                 error = {}
             desc = error.get("description", "")
             if e.code == 401:

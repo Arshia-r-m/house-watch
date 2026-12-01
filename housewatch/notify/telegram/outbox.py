@@ -19,6 +19,7 @@ class PhotoOutbox:
     def __init__(self, path, api, members, clock=time.time):
         self.path, self.api, self.members, self.clock = path, api, members, clock
         self.wake = threading.Event()
+        self.rate_limited_until = 0
         fd = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
         os.close(fd)
         with self._db() as db:
@@ -57,6 +58,8 @@ class PhotoOutbox:
         now = self.clock()
         with self._db() as db:
             db.execute("DELETE FROM jobs WHERE expires <= ?", (now,))
+            if now < self.rate_limited_until:
+                return False
             row = db.execute("SELECT id,chat,photo,caption,attempts FROM jobs "
                              "WHERE due <= ? ORDER BY due,id LIMIT 1", (now,)).fetchone()
         if row is None:
@@ -70,6 +73,8 @@ class PhotoOutbox:
                 if error.code in (None, 429) or error.code >= 500:
                     wait = error.retry_after if type(error.retry_after) is int else 0
                     delay = max(wait, min(300, 5 * 2 ** min(attempts, 6)))
+                    if error.code == 429:
+                        self.rate_limited_until = self.clock() + delay
                 else:
                     log.warning("Queued Telegram photo rejected (HTTP %s)", error.code)
         with self._db() as db:
