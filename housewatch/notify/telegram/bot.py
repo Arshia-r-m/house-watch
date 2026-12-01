@@ -10,6 +10,7 @@ Strangers who write to the bot are offered to the admin as a join request.
 Only private chats count: if the bot is added to a group, it ignores it.
 """
 import logging
+import sqlite3
 import threading
 import time
 from datetime import datetime
@@ -74,9 +75,14 @@ class TelegramNotifier:
         refs, photo = {}, a.photo
         for chat in self.members.recipients():
             if self.outbox is not None:
-                if not self.outbox.enqueue(chat, a.photo, caption):
-                    log.warning("Telegram photo outbox at capacity; sending a text fallback")
-                    self.send(chat, caption)
+                try:
+                    if self.outbox.enqueue(chat, a.photo, caption):
+                        continue
+                except sqlite3.Error:
+                    log.warning("Could not write to the Telegram photo outbox")
+                log.warning("Telegram photo not queued; sending a text fallback")
+                sent = self.send(chat, caption)
+                refs[chat] = sent["message_id"] if sent else None
                 continue
             try:
                 msg = self.api.photo(chat, photo, caption)

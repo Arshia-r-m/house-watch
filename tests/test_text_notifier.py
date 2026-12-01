@@ -1,13 +1,29 @@
 import io
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from housewatch.config import SettingsError, load_settings
+from housewatch import cli
+from housewatch.config import Settings, SettingsError, load_settings
 from housewatch.notify.text import FanoutNotifier, TextNotifier
 
 
 class TextNotifierTests(unittest.TestCase):
+    def test_bad_telegram_token_does_not_disable_configured_text_channel(self):
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Settings(data_dir=Path(directory), telegram_bot_token="fixture",
+                                ntfy_url="https://example.test/topic")
+            with patch.object(cli, "verify_token", return_value=False), \
+                 patch.object(cli, "Watcher") as watcher, patch.object(cli, "TelegramBot") as bot:
+                cli.serve(settings, (Mock(), Mock(), Mock()))
+        watcher.return_value.run_forever.assert_called_once_with()
+        bot.assert_not_called()
+        notifier = watcher.call_args.args[3]
+        self.assertEqual(len(notifier.sinks), 1)
+        self.assertIsInstance(notifier.sinks[0], TextNotifier)
+
     def test_ntfy_sends_text_and_never_sends_the_photo_or_description(self):
         with patch("urllib.request.urlopen", return_value=io.BytesIO()) as send:
             sink = TextNotifier("https://example.test/topic", token="token")

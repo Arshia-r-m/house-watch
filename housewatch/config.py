@@ -6,6 +6,7 @@ and .env). Each field reads the variable with the same name in upper case.
 that the two agree.
 """
 import json
+import math
 import os
 from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
@@ -88,7 +89,7 @@ def _read(name, text, kind):
     except ValueError:
         want = {bool: "true or false", dict: "a JSON object", float: "a number",
                 int: "a whole number", Path: "a path", str: "text"}[kind]
-        raise SettingsError(f"{name}={text!r} in .env is not {want}") from None
+        raise SettingsError(f"{name} in .env must be {want}") from None
 
 
 def load_settings(env=None):
@@ -113,6 +114,16 @@ def load_settings(env=None):
                 validate_endpoint(url, token, name)
     except ValueError as error:
         raise SettingsError(str(error)) from None
+    for name in ("check_interval", "capture_seconds", "frame_every", "summary_interval",
+                 "detector_threads"):
+        value = getattr(settings, name)
+        if not math.isfinite(value) or value <= 0:
+            raise SettingsError(f"{name.upper()} must be finite and greater than zero")
+    for name, maximum in (("dark_level", 255), ("min_conf", 1)):
+        if not 0 <= getattr(settings, name) <= maximum:
+            raise SettingsError(f"{name.upper()} must be between 0 and {maximum}")
+    if settings.keep_alert_days < 0:
+        raise SettingsError("KEEP_ALERT_DAYS must be nonnegative")
     return settings
 
 

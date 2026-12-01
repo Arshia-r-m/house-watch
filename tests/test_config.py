@@ -46,7 +46,7 @@ class LoadSettingsTests(unittest.TestCase):
                                   ("LLM_EXTRA_BODY", "{oops", "a JSON object")]:
             with self.subTest(name=name, value=value), self.assertRaises(SettingsError) as caught:
                 load_settings({name: value})
-            self.assertIn(f"{name}={value!r}", str(caught.exception))
+            self.assertIn(name, str(caught.exception))
             self.assertIn(hint, str(caught.exception))
 
 
