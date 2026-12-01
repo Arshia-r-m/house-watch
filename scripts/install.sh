@@ -23,7 +23,7 @@ case "$(uname -m)" in
     aarch64) echo "Note: arm64 runtime support has not been verified." >&2 ;;
     *) fail "Unsupported CPU architecture: $(uname -m)" ;;
 esac
-for tool in docker curl sha256sum; do
+for tool in docker curl sha256sum python3; do
     command -v "$tool" >/dev/null || fail "Please install $tool first."
 done
 version=$(docker compose version --short) || fail "Install Docker Compose v2.24 or later."
@@ -54,6 +54,8 @@ if [ ! -e .env ]; then
 else
     echo "Keeping your existing .env unchanged."
 fi
+
+docker compose --profile llm config --format json | python3 scripts/check-resources.py
 
 if [ "$with_llm" = yes ]; then
     sh scripts/download-models.sh --with-llm
