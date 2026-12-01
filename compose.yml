@@ -85,7 +85,7 @@ services:
   # The watcher: capture, detect, alert, Telegram bot (housewatch/, run as `python -m housewatch`).
   watcher:
     build: .                         # Dockerfile at the repository root
-    image: house-watch-watcher:1
+    image: ${WATCHER_IMAGE:-house-watch-watcher:1}
     restart: unless-stopped
     init: true                       # see the llm service: without it `docker stop` waits 10 s
     user: "${PUID:-1000}:${PGID:-1000}"   # see the llm service
