@@ -43,7 +43,7 @@ STREAM = os.environ.get("STREAM", "").strip()         # the go2rtc stream to loo
 
 # local vision-language model (llama.cpp server)
 LLM_URL = os.environ.get("LLM_URL", "http://llm:8080")
-DESCRIBE = _flag("DESCRIBE", True)
+DESCRIBE = _flag("DESCRIBE", False)
 # Disable thinking in the default Qwen model. Use {} for other model families.
 try:
     LLM_EXTRA_BODY = json.loads(os.environ.get(
