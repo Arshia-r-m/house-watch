@@ -42,7 +42,7 @@ STREAM = os.environ.get("STREAM", "").strip()         # the go2rtc stream to loo
 
 # local vision-language model (llama.cpp server)
 LLM_URL = os.environ.get("LLM_URL", "http://llm:8080")
-DESCRIBE = _flag("DESCRIBE", True)
+DESCRIBE = _flag("DESCRIBE", False)
 
 # person detector
 MODEL_XML = os.environ.get("MODEL_XML", "/models/yolo26n_openvino_model/yolo26n.xml")
