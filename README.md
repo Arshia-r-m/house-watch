@@ -119,3 +119,9 @@ commands aren't available. Use `docker compose stop watcher` to pause.
 From the project root, install numpy and Pillow into a Python environment
 and run `python -m unittest discover -s tests`. The unit suite uses fakes
 and needs no camera, bot token, or model files.
+
+## License
+
+The House Watch source is licensed under the [GNU Affero General Public
+License, version 3 only](LICENSE). See [third-party terms](THIRD_PARTY.md)
+for the separately licensed models and dependencies.

@@ -1,9 +1,8 @@
 # Third-party components
 
-House Watch's own source license is a separate decision from the terms for
-its dependencies and models. Downloading a model separately does not by
-itself establish that a particular distribution complies with its terms.
-This list records upstream provenance; it does not grant rights.
+House Watch's source is [AGPL-3.0-only](LICENSE). Dependencies and models
+retain their own upstream terms. This list records upstream provenance;
+it does not relicense any component.
 
 | Component | Provenance and upstream terms |
 | --- | --- |
@@ -14,6 +13,6 @@ This list records upstream provenance; it does not grant rights.
 | llama.cpp | [Upstream license](https://github.com/ggml-org/llama.cpp/blob/master/LICENSE); used as a separate container. |
 
 Model weights are not tracked by git or included in the watcher image.
-See [model setup](deploy/models.md) for URLs and checksum verification. Before
-public release, select the source license and confirm the notice, source,
-and redistribution requirements for the exact artifacts being distributed.
+See [model setup](deploy/models.md) for URLs and checksum verification.
+Confirm the notice, source, and redistribution requirements for the exact
+artifacts before including any weights or exports in a distribution.

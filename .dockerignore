@@ -2,5 +2,7 @@
 *
 !housewatch/
 !requirements.txt
+!LICENSE
+!THIRD_PARTY.md
 **/__pycache__/
 **/*.pyc

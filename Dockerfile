@@ -6,6 +6,8 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 WORKDIR /app
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
+COPY LICENSE THIRD_PARTY.md /app/
 COPY housewatch /app/housewatch
 # No .pyc files: under Compose the container's root filesystem is read-only
 ENV PYTHONDONTWRITEBYTECODE=1
