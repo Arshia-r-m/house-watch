@@ -1,0 +1,5 @@
+# Only what the image needs reaches the build daemon. Never .env, data/ or models/.
+*
+!housewatch/
+**/__pycache__/
+**/*.pyc

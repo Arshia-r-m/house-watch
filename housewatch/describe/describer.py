@@ -3,7 +3,7 @@ import base64
 import json
 import urllib.request
 
-from imaging import to_jpeg
+from housewatch.imaging import to_jpeg
 
 PROMPT = (
     "This is a frame from an indoor home security camera. A person detector "

@@ -8,7 +8,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from telegram_api import TelegramAPI, TelegramAuthError, TelegramError
+from housewatch.notify.telegram import TelegramAPI, TelegramAuthError, TelegramError
 
 TOKEN = "123456789:AAFake-token-that-must-never-show-up-in-an-error"
 

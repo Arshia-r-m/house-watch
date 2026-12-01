@@ -1,24 +1,19 @@
 """Regression tests for settings validation and the camera preflight."""
 import io
-import os
-import subprocess
-import sys
 import unittest
-from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler
 
 from PIL import Image
 
-import config
-import main
-from camera import Camera, Capture
+from housewatch import cli
+from housewatch.camera import Camera, Capture
+from housewatch.config import Settings, SettingsError, load_settings
 
 
 class ConfigValidationTests(unittest.TestCase):
     def test_invalid_values_exit_without_echoing_input(self):
-        watcher_dir = Path(config.__file__).resolve().parent
         cases = {
             "CHECK_INTERVAL": "0",
             "CAPTURE_SECONDS": "-1",
@@ -32,25 +27,20 @@ class ConfigValidationTests(unittest.TestCase):
         }
         for name, value in cases.items():
             with self.subTest(name=name):
-                result = subprocess.run(
-                    [sys.executable, "-c", "import config"], cwd=watcher_dir,
-                    env={**os.environ, name: value}, capture_output=True, text=True, check=False,
-                )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertTrue(result.stderr.startswith(f"{name} must be"))
+                with self.assertRaisesRegex(SettingsError, f"^{name}") as caught:
+                    load_settings({name: value})
                 if value == "not-a-number":
-                    self.assertNotIn(value, result.stderr)
+                    self.assertNotIn(value, str(caught.exception))
 
 
 class CameraPreflightTests(unittest.TestCase):
     def test_check_does_not_load_detector_or_use_telegram(self):
-        with patch.object(sys, "argv", ["main.py", "--check-camera"]), \
-             patch.object(config, "STREAM", "hall"), \
-             patch.object(main, "Camera") as camera, \
-             patch.object(main, "PersonDetector") as detector, \
-             patch.object(main, "TelegramAPI") as telegram:
+        with patch.object(cli, "load_settings", return_value=Settings(stream="hall")), \
+             patch.object(cli, "Camera") as camera, \
+             patch.object(cli, "PersonDetector") as detector, \
+             patch.object(cli, "TelegramAPI") as telegram:
             camera.return_value.grab.return_value = Image.new("RGB", (20, 10))
-            self.assertEqual(main.main(), 0)
+            self.assertEqual(cli.main(["--check-camera"]), 0)
         camera.return_value.grab.assert_called_once_with()
         detector.assert_not_called()
         telegram.assert_not_called()
@@ -58,15 +48,15 @@ class CameraPreflightTests(unittest.TestCase):
     def test_unavailable_authenticated_snapshot_fails_preflight(self):
         camera = Mock()
         camera.grab.side_effect = HTTPError("https://camera.test", 401, "", {}, io.BytesIO())
-        with patch.object(main.log, "error") as error_log:
-            self.assertEqual(main.check_camera(camera), 1)
+        with patch.object(cli.log, "error") as error_log:
+            self.assertEqual(cli.check_camera(camera), 1)
         self.assertEqual(error_log.call_args.args[1], 401)
 
     def test_once_fails_for_capture_with_no_usable_frames(self):
         camera = Mock(**{"capture.return_value": Capture(dark=2)})
         detector = Mock()
-        with patch.object(main.log, "error"):
-            self.assertEqual(main.test_once(camera, detector, None, describe=False), 1)
+        with patch.object(cli.log, "error"):
+            self.assertEqual(cli.test_once(Settings(), (camera, detector, None), describe=False), 1)
         detector.detect.assert_not_called()
 
     def test_redirected_snapshot_and_clip_requests_do_not_carry_credentials(self):

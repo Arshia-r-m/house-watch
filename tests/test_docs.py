@@ -1,33 +1,14 @@
-"""Keeps the documentation honest: every setting the code reads is described in
-.env.example, and nothing documented there is unread.
+"""Keeps the documentation honest: .env.example must list every setting with the
+default the code uses, and nothing it lists may be unread.
 
 The repository is not always visible from the tests (in the image only tests/
 is mounted). The template and compose.yml are then mounted at / and found first.
 """
-import ast
 import re
 import unittest
 from pathlib import Path
 
-import config
-
-KEY = r"[A-Z][A-Z0-9_]*"
-
-
-def config_defaults():
-    source = ast.parse(Path(config.__file__).read_text())
-    return {
-        node.args[0].value: format_default(node.args[1].value)
-        for node in ast.walk(source)
-        if isinstance(node, ast.Call)
-        and ast.unparse(node.func) in ("os.environ.get", "_number", "_flag")
-        and len(node.args) >= 2
-        and all(isinstance(arg, ast.Constant) for arg in node.args[:2])
-    }
-
-
-def format_default(value):
-    return str(value).lower() if isinstance(value, bool) else str(value)
+from housewatch import config
 
 
 def repo_file(name):
@@ -41,33 +22,40 @@ def repo_file(name):
 
 
 class SettingsDocsTests(unittest.TestCase):
+    # Documented although the code reads them nowhere: Compose's own switch for profiles
+    COMPOSE_ONLY = {"COMPOSE_PROFILES"}
+    # Filled in by the user; the template shows them empty
+    NO_DEFAULT_SHOWN = {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
+
     def setUp(self):
-        self.example = repo_file(".env.example")
-        if self.example is None:
+        example = repo_file(".env.example")
+        if example is None:
             self.skipTest(".env.example is not visible from the tests")
-        self.defaults = config_defaults()
-        self.text = self.example.read_text()
-        self.documented = set(re.findall(rf"^#?({KEY})=", self.text, re.M))
+        self.text = example.read_text()
+        self.documented = set(re.findall(r"^#?([A-Z][A-Z0-9_]*)=", self.text, re.M))
+        compose = repo_file("compose.yml")
+        self.read_by_compose = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", compose.read_text())) if compose else set()
 
     def test_every_setting_is_described(self):
-        self.assertIn("GO2RTC_URL", self.defaults)
-        self.assertEqual(self.defaults.keys() - self.documented, set(),
-                         "read by config.py but missing from .env.example")
+        self.assertEqual(set(config.defaults()) - self.documented, set(),
+                         "read by the code but missing from .env.example")
 
     def test_nothing_dead_is_documented(self):
-        compose = repo_file("compose.yml")
-        read_by_compose = set(re.findall(rf"\$\{{({KEY})", compose.read_text())) if compose else set()
-        # Compose reads COMPOSE_PROFILES directly, without interpolation.
-        self.assertEqual(self.documented - self.defaults.keys() - read_by_compose - {"COMPOSE_PROFILES"}, set(),
-                         "in .env.example but read by neither config.py nor compose.yml")
+        self.assertEqual(self.documented - set(config.defaults()) - self.read_by_compose
+                         - self.COMPOSE_ONLY, set(),
+                         "in .env.example but read by neither the code nor compose.yml")
 
     def test_defaults_in_the_template_match_the_code(self):
-        """The template must show the defaults used by config.py."""
-        mismatches = []
-        for name, value in re.findall(rf"^#?({KEY})=(.*)$", self.text, re.M):
-            if name in self.defaults and self.defaults[name] != value:
-                mismatches.append(f"{name}: template says {value!r}, code defaults to {self.defaults[name]!r}")
-        self.assertEqual(mismatches, [])
+        """A `#NAME=value` line must show what the code uses when NAME is unset."""
+        wrong = {}
+        for name, default in config.defaults().items():
+            if name in self.NO_DEFAULT_SHOWN:
+                continue
+            m = re.search(rf"^#?{name}=(.*)$", self.text, re.M)
+            shown = m.group(1) if m else ""
+            if shown != default:
+                wrong[name] = f"template says {shown!r}, code defaults to {default!r}"
+        self.assertEqual(wrong, {})
 
 
 if __name__ == "__main__":

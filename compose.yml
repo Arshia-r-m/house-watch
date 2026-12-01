@@ -54,9 +54,9 @@ services:
     mem_limit: ${LLM_MEM:-3g}        # hard cap; the model needs ~2.5 GB while active
     cpus: ${LLM_CPUS:-4}             # most it may ever use (see "Resources" in .env.example)
 
-  # The watcher: capture, detect, alert, Telegram bot (watcher/*.py, entry point main.py).
+  # The watcher: capture, detect, alert, Telegram bot (housewatch/, run as `python -m housewatch`).
   watcher:
-    build: ./watcher
+    build: .                         # Dockerfile at the repository root
     image: house-watch-watcher:1
     restart: unless-stopped
     init: true                       # see the llm service: without it `docker stop` waits 10 s
@@ -81,7 +81,7 @@ services:
     # "unhealthy" when the watcher is up but not working: no bot token, or the check loop
     # stopped. The code touches /tmp/heartbeat on every loop; see watcher/heartbeat.py.
     healthcheck:
-      test: ["CMD", "python", "/app/heartbeat.py"]
+      test: ["CMD", "python", "-m", "housewatch.heartbeat"]
       interval: 60s
       retries: 3                      # 3 missed checks in a row, so a long check is not a false alarm
       start_period: 120s
