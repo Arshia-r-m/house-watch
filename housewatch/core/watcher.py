@@ -305,9 +305,21 @@ class Watcher:
 
     def _load_state(self):
         try:
-            return json.loads(self.state_file.read_text())
-        except (OSError, ValueError):
+            state = json.loads(self.state_file.read_text())
+            if not isinstance(state, dict) or type(state.get("enabled")) is not bool:
+                raise ValueError
+            if state.get("changed_by") is not None and not isinstance(state["changed_by"], str):
+                raise ValueError
+            if state.get("changed_at") is not None and type(state["changed_at"]) not in (int, float):
+                raise ValueError
+            if state.get("changed_at") is not None:
+                datetime.fromtimestamp(state["changed_at"])
+            return state
+        except FileNotFoundError:
             return {}
+        except (OSError, OverflowError, ValueError):
+            log.warning("Unreadable or invalid state.json; scheduled watching is OFF until explicitly enabled")
+            return {"enabled": False}
 
     def _save_state(self):
         tmp = self.state_file.with_suffix(".tmp")
