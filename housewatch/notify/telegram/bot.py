@@ -10,6 +10,7 @@ Strangers who write to the bot are offered to the admin as a join request.
 Only private chats count: if the bot is added to a group, it ignores it.
 """
 import logging
+import sqlite3
 import threading
 import time
 from datetime import datetime
@@ -36,8 +37,9 @@ def _hm(epoch=None):
 class TelegramNotifier:
     """Sends core events to the admin and every member."""
 
-    def __init__(self, api, members):
+    def __init__(self, api, members, *, outbox=None):
         self.api, self.members = api, members
+        self.outbox = outbox
 
     def send(self, chat, text, reply_to=None, buttons=None):
         try:
@@ -67,10 +69,20 @@ class TelegramNotifier:
         caption = (f"🚨 Person detected at {a.seen_at}\n"
                    f"{a.people} person(s) in the clearest frame; seen in "
                    f"{a.frames_with_people} of {a.frames} frames (confidence {a.confidence:.0%}).")
-        if a.described:
+        if a.described and self.outbox is None:
             caption += "\nDescription follows…"
         refs, photo = {}, a.photo
         for chat in self.members.recipients():
+            if self.outbox is not None:
+                try:
+                    if self.outbox.enqueue(chat, a.photo, caption):
+                        continue
+                except sqlite3.Error:
+                    log.warning("Could not write to the Telegram photo outbox")
+                log.warning("Telegram photo not queued; sending a text fallback")
+                sent = self.send(chat, caption)
+                refs[chat] = sent["message_id"] if sent else None
+                continue
             try:
                 msg = self.api.photo(chat, photo, caption)
                 refs[chat] = msg["message_id"]
@@ -265,7 +277,9 @@ class TelegramBot:
                  f"{p.dark} dark, {p.failed} failed."]
         if role == "admin":
             lines.append(f"Members: {len(self.members.list('members'))}, "
-                         f"waiting: {len(self.members.list('pending'))}")
+                          f"waiting: {len(self.members.list('pending'))}")
+            if self.notifier.outbox is not None:
+                lines.append(f"Pending alert photos: {self.notifier.outbox.count()}")
         return "\n".join(lines)
 
     # -- joining --

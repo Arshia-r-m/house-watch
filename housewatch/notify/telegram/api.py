@@ -47,7 +47,7 @@ class TelegramAPI:
                 error = {}
             desc = error.get("description", "")
             if e.code == 401:
-                raise TelegramAuthError(method, f"HTTP 401 {desc}") from None
+                raise TelegramAuthError(method, f"HTTP 401 {desc}", code=401) from None
             retry = (error.get("parameters") or {}).get("retry_after")
             raise TelegramError(method, f"HTTP {e.code} {desc}", code=e.code,
                                 retry_after=retry) from None

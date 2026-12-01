@@ -27,6 +27,7 @@ from housewatch.imaging import annotate, to_jpeg
 from housewatch.members import MembershipError, MemberStore
 from housewatch.notify.telegram import (TelegramAPI, TelegramAuthError, TelegramBot,
                                          TelegramError, TelegramNotifier)
+from housewatch.notify.telegram.outbox import PhotoOutbox
 
 log = logging.getLogger("house-watch")
 
@@ -135,7 +136,11 @@ def serve(settings: Settings, parts):
     except MembershipError as error:
         idle(str(error))
         return
-    notifier = TelegramNotifier(api, members)
+    outbox = (PhotoOutbox(settings.data_dir / "telegram-outbox.db", api, members)
+              if settings.telegram_photo_outbox else None)
+    notifier = TelegramNotifier(api, members, outbox=outbox)
+    if outbox:
+        threading.Thread(target=outbox.run, daemon=True, name="telegram-outbox").start()
     watcher = Watcher(
         camera, detector, describer, notifier,
         check_interval=settings.check_interval, capture_seconds=settings.capture_seconds,
