@@ -1,32 +1,91 @@
+<div align="center">
+
 # House Watch
 
-Turn a Linux laptop into an on-demand camera monitor. House Watch samples a
-camera, detects people locally with OpenVINO, and sends Telegram alerts. An
-optional local vision model adds a short description to the alert.
+**Turn a spare Linux laptop into a camera that tells you when it sees a person.**
 
-**This is not continuous recording or a replacement for a security system.**
-By default it samples every two seconds for about 20 seconds between
-five-minute waits. It can miss activity outside those windows, in the dark,
-or when the laptop suspends.
+[![CI](https://github.com/Arshia-r-m/house-watch/actions/workflows/ci.yml/badge.svg)](https://github.com/Arshia-r-m/house-watch/actions/workflows/ci.yml)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.13-blue.svg)](Dockerfile)
+[![Linux](https://img.shields.io/badge/linux-amd64%20%7C%20arm64-lightgrey.svg)](#requirements)
 
-## Quick start: Linux + built-in or USB webcam
 
-Use Docker with Compose **2.24+**, `curl`, `sha256sum`, and Python 3. The current runtime
-has been tested on Linux x86-64; arm64 and Docker Desktop are not yet verified.
+[Quick start](#quick-start) · [Cameras](#cameras) · [Alerts and commands](#alerts-and-commands) · [Privacy](#privacy) · [Settings](#settings) · [Development](#development)
 
-1. Clone this repository and run `sh scripts/install.sh` from the project
-   folder. This creates `.env` and `data/`, downloads the detector checkpoint,
-   and builds the watcher. It does **not** start the camera.
-2. [Export the detector](deploy/models.md) into `models/`. Note the upstream
-   model licensing described there.
-3. Run `sh scripts/webcams.sh`. Copy the capture node's `CAMERA_DEVICE` and
-   `CAMERA_GID` into `.env`. Set `COMPOSE_PROFILES=go2rtc`, `STREAM=webcam`,
-   and choose a `GO2RTC_USER` and a strong `GO2RTC_PASSWORD`. The bundled API
-   has no published host port. If your webcam does not support the example's
-   720p MJPEG mode, adjust the stream in `deploy/go2rtc.yaml`.
-4. In Telegram, create a bot with `@BotFather`. Set `TELEGRAM_BOT_TOKEN` in
-   `.env`; leave `TELEGRAM_CHAT_ID` empty.
-5. Start the camera service and check the installation:
+</div>
+
+---
+
+House Watch looks through a camera for a few seconds every few minutes, finds
+people **on your own machine**, and sends you a Telegram message with the
+photo. Nothing is recorded continuously and no image leaves your home unless
+an alert is sent.
+
+```text
+            ┌──────────────────── your laptop ────────────────────┐
+ webcam ──▶ │ go2rtc ──▶ watcher ──▶ person detector (OpenVINO)    │
+            │               │                                     │
+            │               └─▶ description model (optional)        │
+            └───────────────┬──────────────────────────────────────┘
+                            │ only when somebody is detected
+                            ▼
+                      Telegram  ──▶  your phone and approved members
+```
+
+**What it is good for:** knowing when someone is in view while you are away,
+with a photo and a plain-language description.
+
+**What it is not:** a security system. It samples about 20 seconds out of
+every 5 minutes, it cannot see in the dark, and it stops when the laptop
+sleeps. Do not rely on it as the only protection of anything.
+
+## Requirements
+
+| | |
+|---|---|
+| Computer | A Linux machine that stays on, with Docker. Runs on amd64; arm64 is built and tested in CI, not yet on real hardware. |
+| Software | Docker with Compose **2.24+**, `curl`, `sha256sum`, Python 3. |
+| Memory | Detection only fits small machines (the watcher is capped at 768 MB). 8 GB recommended with descriptions. |
+| Camera | A built-in or USB webcam, a go2rtc stream, or a camera with a snapshot URL. |
+| Telegram | A bot token from [@BotFather](https://t.me/BotFather). Free. |
+
+Windows and macOS hosts have not been tested.
+
+## Quick start
+
+The steps below use the laptop's own webcam. Other cameras are described under
+[Cameras](#cameras).
+
+1. **Prepare the project.** Nothing is started yet, and the camera stays off.
+
+   ```sh
+   git clone https://github.com/Arshia-r-m/house-watch.git
+   cd house-watch
+   sh scripts/install.sh
+   ```
+
+2. **Add the person detector.** Follow [deploy/models.md](deploy/models.md) to
+   download and export it into `models/`.
+
+3. **Point at your webcam.**
+
+   ```sh
+   sh scripts/webcams.sh
+   ```
+
+   Copy the two printed lines into `.env`, then set the rest in the same file:
+
+   ```ini
+   COMPOSE_PROFILES=go2rtc
+   STREAM=webcam
+   GO2RTC_USER=housewatch          # any name
+   GO2RTC_PASSWORD=<a long random password>
+   TELEGRAM_BOT_TOKEN=<from @BotFather>
+   ```
+
+   Leave `TELEGRAM_CHAT_ID` empty for now.
+
+4. **Check everything, then start.**
 
    ```sh
    docker compose up -d go2rtc
@@ -34,94 +93,151 @@ has been tested on Linux x86-64; arm64 and Docker Desktop are not yet verified.
    docker compose up -d watcher
    ```
 
-6. Open a private chat with the bot and send `/start`. Copy the returned ID
-   into `TELEGRAM_CHAT_ID`, then run `docker compose up -d watcher` again to
-   recreate the container with the new setting. Monitoring is on by default
-   unless the persisted state says otherwise. Use `/status` to verify and
-   `/check` for a manual check and clip.
+   The doctor checks storage, the detector, the camera and Telegram one by one
+   and sends nothing. Fix anything it reports before the last line.
 
-See [`.env.example`](.env.example) for settings. Use `docker compose logs -f
-watcher` for troubleshooting; `docker compose stop` stops the running
-services. Keep the laptop awake when you expect it to monitor.
+5. **Make yourself the admin.** Send `/start` to your bot in a private chat. It
+   replies with a chat id. Put it in `.env` as `TELEGRAM_CHAT_ID=...` and run
+   `docker compose up -d watcher` once more.
 
-### Existing go2rtc
+Send `/status` to confirm it is watching, and `/check` to get a photo and a
+short clip right away.
 
-Set `GO2RTC_URL`, `STREAM`, and credentials as needed. The watcher needs
-`/api/frame.jpeg` and, for manual clips, `/api/stream.mp4`. If the server is
-on another Docker network, run Compose with:
+Useful afterwards: `docker compose logs -f watcher` to follow what it does,
+`docker compose stop` to stop it. Keep the laptop from suspending, or it
+cannot watch.
+
+## Cameras
+
+| You have | What to do |
+|---|---|
+| **A webcam on this computer** | The quick start above. |
+| **An IP camera (RTSP/ONVIF)** | Add it to [go2rtc](https://github.com/AlexxIT/go2rtc) yourself, then point House Watch at that stream. |
+| **go2rtc already running** | Set `GO2RTC_URL`, `STREAM` and the credentials. If it runs in another Docker network, add the flags shown below. |
+| **A camera with a snapshot URL** | Set `CAMERA_SOURCE=https://user:pass@camera/snap.jpg`. Snapshots only: `/check` has no clip. |
+| **No camera, just trying it** | Put a JPEG in `data/demo.jpg` and set `CAMERA_SOURCE=file:///data/demo.jpg`. |
+
+When go2rtc is not one of this project's containers:
 
 ```sh
 docker compose -f compose.yml -f compose.external-go2rtc.yml up -d watcher
 ```
 
-Set `GO2RTC_NETWORK` if its name is not `go2rtc_default`. Reuse the same
-`-f` flags for commands such as `logs` and `run --rm watcher … --doctor`.
-
-For a network snapshot endpoint, set `CAMERA_SOURCE` to its HTTP(S) JPEG or
-PNG URL. For a local demo, place an image at `data/demo.jpg` and set
-`CAMERA_SOURCE=file:///data/demo.jpg`. Both bypass go2rtc and only support
-snapshots, not `/check` clips. For RTSP, configure a named source in your
-go2rtc deployment, then point the watcher at that stream.
+Set `GO2RTC_NETWORK` if its network is not called `go2rtc_default`, and reuse
+the same two `-f` flags for every later `docker compose` command.
 
 ### More than one camera
 
-Run one Compose project per camera. Copy `.env` to a new private file such
-as `front.env`, set `WATCHER_ENV_FILE=front.env`,
-`WATCHER_DATA_PATH=./data/front`, and `CAMERA_NAME=Front door` in that file,
-then set its source and notification credentials. Create `data/front` as
-your normal user, and run:
+Run one project per camera, each with its own settings, data and Telegram bot:
 
 ```sh
+cp .env front.env          # then edit the camera lines and CAMERA_NAME in front.env
+mkdir data/front
 docker compose --env-file front.env -p house-watch-front up -d
 ```
 
-Repeat for each camera with a distinct project, data directory, and Telegram
-bot token (two processes cannot reliably poll the same bot). Use the same
-options for `logs`, `stop`, and `run`. Keep the instance env files private.
-These are independent watchers, not a unified multi-camera bot.
+Set `WATCHER_ENV_FILE=front.env`, `WATCHER_DATA_PATH=./data/front` and
+`CAMERA_NAME=Front door` inside `front.env`, and give it its own camera
+source and bot token. Each camera is a separate bot; they do not share one
+chat.
 
-### Optional descriptions
+## Alerts and commands
 
-Run `sh scripts/download-models.sh --with-llm`. Set `DESCRIBE=true` and add
-`llm` to `COMPOSE_PROFILES` (`go2rtc,llm` for the bundled webcam). Run `docker
-compose up -d`, then run the doctor again. The model files take about 1.9 GB
-of disk space; an 8 GB laptop is recommended for this mode.
+When somebody is detected, the admin and every approved member get the photo
+with the time and confidence. With descriptions switched on, a second message
+describes what the person looks like and is doing.
 
-## Privacy and controls
+| Command | Who | Effect |
+|---|---|---|
+| `/on`, `/off` | admin, members | Start or stop the scheduled checks, for everyone. |
+| `/check` | admin, members | Look right now and reply with the result and a 20 s clip. |
+| `/status` | admin, members | Whether it is watching, the last check, the counters. |
+| `/members` | admin | Approve join requests, remove members, unblock people. |
 
-Detection is local. **Telegram alerts are not local:** alert photos and
-descriptions go to the admin and approved members; requested clips go to
-the requester. Approved members can also change the shared on/off state.
-`/off` stops scheduled checks; it does not prevent a manual `/check`. Alert
-photos are also stored in `data/alerts` (30 days by default). Local pruning
-does not remove copies already sent to Telegram. Keep `.env`, configuration
-containing credentials, and `data/` private. Use the camera only where you
-have permission to record, and do not expose the go2rtc API publicly.
+Housemates open a private chat with the bot and press Start; you get an
+**Approve** button. Messages in group chats are ignored.
 
-If `TELEGRAM_PHOTO_OUTBOX=true`, pending person-alert photos are also stored
-in `data/telegram-outbox.db` and retried for up to one hour while the service
-is running. Descriptions and clips are not queued. A timed-out delivery may
-be duplicated if Telegram accepted it before the connection dropped. If
-disabling this option permanently, stop the watcher and remove that database
-yourself if you want to delete its pending photos.
+Instead of Telegram, or next to it, House Watch can send plain-text events to
+an [ntfy](https://ntfy.sh) topic or a webhook of your own. Those carry text
+only, never photos, and do not accept commands.
 
-### Text-only notifications
+### Optional: descriptions
 
-Set `NTFY_URL` to a private ntfy topic URL or `WEBHOOK_URL` to a trusted
-endpoint accepting `POST` requests with `{"event": "...", "message": "..."}`
-JSON. Optional `NTFY_TOKEN` and `WEBHOOK_TOKEN` send a bearer token over HTTPS.
-These channels receive event text but not photos, descriptions, or clips.
-If you leave the Telegram token empty and use only text channels, Telegram
-commands aren't available. Use `docker compose stop watcher` to pause.
+Descriptions come from a small vision model that runs on the same laptop in a
+second container. They cost 1.9 GB of download and about 3 GB of memory while
+active. A 2-billion-parameter model can be wrong about details, so read them
+as a hint, not as fact.
+
+```sh
+sh scripts/download-models.sh --with-llm
+```
+
+Then set `COMPOSE_PROFILES=go2rtc,llm` and `DESCRIBE=true` in `.env` and run
+`docker compose up -d`.
+
+## Privacy
+
+House Watch runs in your home and has no account, no cloud service and no
+analytics. This is the whole list of what happens to your data.
+
+| Data | Where it goes | Kept |
+|---|---|---|
+| Camera frames | Processed on your machine and discarded. | Not stored. |
+| Alert photo | Sent to Telegram for the admin and approved members. | `data/alerts/` for 30 days, on your disk. |
+| Description | Written by the local model, sent to Telegram. | Only in the container log. |
+| `/check` clip | Sent to the person who asked. | Not stored. |
+| Bot token, camera password | Read from `.env`, used to reach Telegram and the camera. | Only in `.env`. |
+| Member names and chat ids | Pulled from Telegram when they write to the bot. | `data/members.json`. |
+
+Things worth knowing:
+
+- **Telegram is a third party.** Photos you send are subject to Telegram's
+  privacy policy, not this project's. If that matters, use text-only
+  notifications, which never include images.
+- **Nothing else leaves the machine.** The only connections are to Telegram or
+  to the notification address you configure. The detector library (OpenVINO)
+  ships a usage-statistics helper, but House Watch never enables it.
+- **Approved members see every alert photo** and can switch watching off.
+  Approve people with that in mind.
+- **Pending photos** can be kept for retry: with `TELEGRAM_PHOTO_OUTBOX=true`
+  they wait up to one hour in `data/telegram-outbox.db`. Descriptions and
+  clips are never queued.
+- Deleting photos on your disk does not delete copies already in Telegram.
+
+Only point it at places where you are allowed to record, and tell the people
+who live or work there. Back up or delete the `data/` folder as you see fit;
+House Watch never reads it for any other purpose.
+
+## Settings
+
+Every setting is listed and explained in [`.env.example`](.env.example). The
+ones you are most likely to change:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `CHECK_INTERVAL`, `CAPTURE_SECONDS` | `300`, `20` | Look 20 s every 5 minutes. |
+| `WATCH_SCHEDULE` | off | Only watch between two times, for example `20:00-06:00`. |
+| `ALERT_COOLDOWN` | `0` | Minimum seconds between two person alerts. |
+| `MIN_CONF` | `0.5` | How sure the detector must be. Higher means fewer false alarms and more misses. |
+| `KEEP_ALERT_DAYS` | `30` | Days to keep alert photos. |
+| `TZ` | `UTC` | Time zone for the times in messages. |
+| `PUID`, `PGID` | `1000`, `1000` | The user the containers run as. Must own `data/`. |
 
 ## Development
 
-From the project root, install numpy and Pillow into a Python environment
-and run `python -m unittest discover -s tests`. The unit suite uses fakes
-and needs no camera, bot token, or model files.
+The unit tests need no camera, token or model files:
+
+```sh
+python -m pip install numpy pillow
+python -m unittest discover -s tests
+```
+
+The same suite runs in CI inside the real image, on amd64 and arm64. See
+[CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and
+[SECURITY.md](SECURITY.md) to report a problem privately.
 
 ## License
 
-The House Watch source is licensed under the [GNU Affero General Public
-License, version 3 only](LICENSE). See [third-party terms](THIRD_PARTY.md)
-for the separately licensed models and dependencies.
+GNU Affero General Public License, version 3 only. See [LICENSE](LICENSE).
+The detector and description models keep their own licenses, listed in
+[THIRD_PARTY.md](THIRD_PARTY.md).

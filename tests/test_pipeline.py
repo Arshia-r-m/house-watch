@@ -13,12 +13,34 @@ from PIL import Image
 from housewatch.cli import wire
 from housewatch.config import Settings
 from housewatch.core import Watcher
+from housewatch.detect import PersonDetector
 from housewatch.members import MemberStore
 from housewatch.notify.telegram import TelegramAPI, TelegramNotifier
 
 
 @unittest.skipUnless(importlib.util.find_spec("openvino"), "requires OpenVINO")
 class PipelineTests(unittest.TestCase):
+    def test_loading_the_detector_opens_no_network_connection(self):
+        """The README promises no usage statistics: the detector library ships an
+        opt-in telemetry helper that must never be started by House Watch."""
+        import socket
+
+        import openvino as ov
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("the detector tried to open a network connection")
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(socket.socket, "connect", refuse), \
+                patch.object(socket, "create_connection", refuse), \
+                patch.object(socket, "getaddrinfo", refuse):
+            model_file = Path(directory) / "fixture.xml"
+            output = ov.opset13.constant(np.zeros((1, 84, 8400), dtype=np.float32))
+            inputs = [ov.opset13.parameter((1, 3, 640, 640), name="image")]
+            ov.save_model(ov.Model([output], inputs, "synthetic-detector"), model_file)
+            detector = PersonDetector(str(model_file))
+            detector.detect(Image.new("RGB", (64, 48), "white"))
+
     def test_demo_frame_creates_photo_and_description_for_the_admin(self):
         import openvino as ov
 

@@ -23,7 +23,9 @@ def repo_file(name):
 
 class SettingsDocsTests(unittest.TestCase):
     # Documented although the code reads them nowhere: Compose's own switch for profiles
-    COMPOSE_ONLY = {"COMPOSE_PROFILES"}
+    # Read by Compose, but not through ${...} in compose.yml: one is a Compose switch,
+    # the other is interpolated in compose.external-go2rtc.yml.
+    COMPOSE_ONLY = {"COMPOSE_PROFILES", "GO2RTC_NETWORK"}
     # Filled in by the user; the template shows them empty
     NO_DEFAULT_SHOWN = {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"}
 
