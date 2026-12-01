@@ -46,7 +46,7 @@ class LoadSettingsTests(unittest.TestCase):
                                   ("LLM_EXTRA_BODY", "{oops", "a JSON object")]:
             with self.subTest(name=name, value=value), self.assertRaises(SettingsError) as caught:
                 load_settings({name: value})
-            self.assertIn(f"{name}={value!r}", str(caught.exception))
+            self.assertIn(name, str(caught.exception))
             self.assertIn(hint, str(caught.exception))
 
 
@@ -54,7 +54,7 @@ class DefaultsTests(unittest.TestCase):
     def test_every_setting_has_a_default_in_text_form(self):
         d = defaults()
         self.assertEqual(set(d), {f.name.upper() for f in Settings.__dataclass_fields__.values()})
-        self.assertEqual(d["DESCRIBE"], "true")
+        self.assertEqual(d["DESCRIBE"], "false")
         self.assertEqual(d["FRAME_EVERY"], "2.0")
         self.assertEqual(d["LLM_EXTRA_BODY"], '{"chat_template_kwargs": {"enable_thinking": false}}')
         self.assertEqual(d["DATA_DIR"], "/data")

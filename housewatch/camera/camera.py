@@ -79,7 +79,7 @@ class Camera(SamplingCamera):
         self.url = f"{url}/api/frame.jpeg?src={urllib.parse.quote(stream, safe='')}"
         self.clip_url = f"{url}/api/stream.mp4?src={urllib.parse.quote(stream, safe='')}&video=h264"
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
-        self.headers = {"Authorization": f"Basic {token}"} if user or password else {}
+        self.authorization = f"Basic {token}" if user or password else None
 
     def grab(self):
         """One frame as a PIL image. go2rtc starts the webcam on demand."""
@@ -92,10 +92,10 @@ class Camera(SamplingCamera):
                            timeout=seconds + 30, limit=45_000_000)
 
     def _fetch(self, url, endpoint, *, timeout, limit):
-        req = urllib.request.Request(url)
-        for name, value in self.headers.items():
-            req.add_unredirected_header(name, value)
         try:
+            req = urllib.request.Request(url)
+            if self.authorization:
+                req.add_unredirected_header("Authorization", self.authorization)
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 data = r.read(limit + 1)
         except urllib.error.HTTPError as error:
@@ -156,7 +156,8 @@ class FileCamera(SamplingCamera):
 def validate_http_url(url, setting):
     try:
         parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username:
+        if (parsed.scheme in ("http", "https") and parsed.hostname
+                and parsed.username is None and parsed.password is None and not parsed.fragment):
             return
     except ValueError:
         pass

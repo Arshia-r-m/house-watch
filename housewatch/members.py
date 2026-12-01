@@ -7,7 +7,7 @@
 """
 import json
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -56,6 +56,9 @@ class MemberStore:
             if not isinstance(data, dict):
                 raise ValueError
             self._groups = {group: self._load_group(data.get(group, {})) for group in self.GROUPS}
+            entries = [chat for group in self._groups.values() for chat in group]
+            if len(entries) != len(set(entries)):
+                raise ValueError
         except (AttributeError, TypeError, ValueError):
             raise MembershipError("Invalid members.json; restore or move it aside before starting") from None
 
@@ -97,8 +100,8 @@ class MemberStore:
         with self._lock:
             if len(self._groups["pending"]) >= self.MAX_PENDING:
                 return False
-            self._groups["pending"][person.chat_id] = person
-            self._save()
+            groups = {**self._groups, "pending": {**self._groups["pending"], person.chat_id: person}}
+            self._save(groups)
             return True
 
     def approve(self, chat_id):
@@ -117,20 +120,23 @@ class MemberStore:
 
     def _move(self, chat_id, src, dst):
         with self._lock:
-            person = self._groups[src].pop(str(chat_id), None)
+            person = self._groups[src].get(str(chat_id))
             if person is None:
                 return None
+            groups = {**self._groups, src: self._groups[src].copy()}
+            del groups[src][person.chat_id]
             if dst:
-                person.since = _now()
-                self._groups[dst][person.chat_id] = person
-            self._save()
+                person = replace(person, since=_now())
+                groups[dst] = {**groups[dst], person.chat_id: person}
+            self._save(groups)
             return person
 
-    def _save(self):  # caller holds the lock
+    def _save(self, groups):  # caller holds the lock
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps({g: {cid: asdict(p) for cid, p in grp.items()}
-                                   for g, grp in self._groups.items()}, indent=2))
+                                   for g, grp in groups.items()}, indent=2))
         tmp.replace(self.path)
+        self._groups = groups
 
 
 class MembershipError(RuntimeError):
