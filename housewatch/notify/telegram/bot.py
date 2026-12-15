@@ -5,11 +5,13 @@ TelegramBot       - long-polls Telegram; handles commands, join requests and the
                     admin's buttons (approve / deny / remove / unblock)
 
 Roles (see members.py): the admin (TELEGRAM_CHAT_ID) and approved members can
-use /on /off /check /status /help; only the admin can manage members (/members).
+use /on /off /check /status /help; only the admin can manage members (/members)
+and set the check interval (/interval).
 Strangers who write to the bot are offered to the admin as a join request.
 Only private chats count: if the bot is added to a group, it ignores it.
 """
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -23,11 +25,31 @@ log = logging.getLogger("house-watch")
 MEMBER_COMMANDS = [("on", "Start watching"), ("off", "Stop watching"),
                    ("check", "Check the camera right now"), ("status", "Show the state"),
                    ("help", "List commands")]
-ADMIN_COMMANDS = MEMBER_COMMANDS + [("members", "Manage who can use the bot")]
+ADMIN_COMMANDS = MEMBER_COMMANDS + [("members", "Manage who can use the bot"),
+                                    ("interval", "Seconds between checks")]
+
+INTERVAL_USAGE = "Usage: /interval <seconds> (a whole number above zero) or /interval default."
 
 
 def _every(seconds):
-    return "hour" if seconds == 3600 else f"{seconds // 60} min"
+    """How often something happens: '30 s', '5 min', 'hour'."""
+    if seconds == 3600:
+        return "hour"
+    if seconds % 60:
+        return f"{seconds} s"
+    return f"{seconds // 60} min"
+
+
+def _in(seconds):
+    """How long until something happens: '40 s', '5 min'."""
+    return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min"
+
+
+def _seconds(text):
+    """A number of seconds as typed after /interval, or None if `text` is not one."""
+    if not re.fullmatch(r"[0-9]{1,9}", text):   # Watcher.MAX_INTERVAL has nine digits
+        return None
+    return int(text) or None
 
 
 def _hm(epoch=None):
@@ -219,7 +241,7 @@ class TelegramBot:
         if role in ("admin", "member"):
             words = (msg.get("text") or "").split()
             cmd = words[0].split("@")[0].lower() if words else ""
-            self.command(person, role, cmd)
+            self.command(person, role, cmd, words[1:])
         elif role == "pending":
             self._reply(chat_id, "⏳ Your request is still waiting for the admin's approval.")
         elif role == "blocked":
@@ -227,7 +249,7 @@ class TelegramBot:
         else:
             self.join_request(person)
 
-    def command(self, person, role, cmd):
+    def command(self, person, role, cmd, args=()):
         w, chat = self.watcher, person.chat_id
         if cmd == "/on":
             if w.enable(by=person):
@@ -256,10 +278,38 @@ class TelegramBot:
             self._reply(chat, self._status_text(role))
         elif cmd == "/members" and role == "admin":
             self.show_members()
+        elif cmd == "/interval" and role == "admin":
+            self.set_interval(person, args)
         else:
-            extra = "\n/members – manage who can use the bot" if role == "admin" else ""
+            extra = ("\n/members – manage who can use the bot\n/interval – seconds between checks"
+                     if role == "admin" else "")
             self._reply(chat, "Commands:\n/on – start watching\n/off – stop watching\n"
                               "/check – check right now\n/status – show state" + extra)
+
+    def set_interval(self, person, args):
+        """/interval shows the seconds between checks, /interval <seconds> changes
+        them and /interval default returns to the CHECK_INTERVAL setting."""
+        chat, w = person.chat_id, self.watcher
+        if not args:
+            self._reply(chat, f"⏱ Checks run every {_every(w.check_interval)}. Change it with "
+                              "/interval <seconds> (for example /interval 30) or /interval default.")
+            return
+        word = args[0].lower()
+        seconds = None if word == "default" else _seconds(word)
+        before = w.check_interval
+        result = False if len(args) > 1 or (seconds is None and word != "default") \
+            else w.set_check_interval(seconds, by=person)
+        if result is False:
+            self._reply(chat, INTERVAL_USAGE)
+        elif result is None:
+            self._reply(chat, "⚠️ Could not save that: the data folder is not writable. "
+                              f"Checks still run every {_every(w.check_interval)}.")
+        elif seconds is None:
+            self._reply(chat, f"⏱ Checks run every {_every(w.check_interval)} again, "
+                              "the CHECK_INTERVAL setting.")
+        else:
+            self._reply(chat, f"⏱ Checks run every {_every(w.check_interval)} now "
+                              f"(before: {_every(before)}). This is kept after a restart.")
 
     def _since(self):
         s = self.watcher.status()
@@ -270,7 +320,7 @@ class TelegramBot:
     def _status_text(self, role):
         s = self.watcher.status()
         nxt = ("outside the monitoring window" if s.enabled and s.outside_schedule
-               else f"next check in {s.next_check_in // 60} min" if s.enabled
+               else f"next check in {_in(s.next_check_in)}" if s.enabled
                else "no checks scheduled")
         p = s.period
         lines = [f"Watching: {'ON' if s.enabled else 'OFF'}{self._since()}, {nxt}",

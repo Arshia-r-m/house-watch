@@ -3,7 +3,7 @@
 Knows nothing about Telegram, or about where frames come from. It reports
 events to a Notifier and talks to a Camera, a Detector and a Describer, all
 four being protocols (see protocols.py). It is controlled through enable() /
-disable() / request_check() / status().
+disable() / request_check() / set_check_interval() / status().
 """
 import json
 import logging
@@ -130,14 +130,21 @@ def inspect(camera: Camera, detector: Detector, seconds, every, record=False):
 
 # ---- the service ------------------------------------------------------------------
 class Watcher:
+    WAKE = 1.0                     # s: how often a waiting loop looks at the schedule again
+    MAX_INTERVAL = 999_999_999     # the largest check interval, in seconds
+    HOUSEKEEPING = 3600.0          # s: how often old alert photos are removed
+    REFRESH = 60.0                 # s: how often a long wait touches the heartbeat
+
     def __init__(self, camera: Camera, detector: Detector, describer: Describer | None,
                  notifier: Notifier, *, check_interval: int, capture_seconds: int,
                  frame_every: float, summary_interval: int, data_dir, keep_alert_days: int,
                  on_loop=None, watch_schedule="", alert_cooldown=0, camera_name=""):
         """`describer` may be None: alerts are then sent without a description.
-        `on_loop`: called at the top of every run_forever() iteration (heartbeat)."""
+        `on_loop`: the heartbeat; called at the top of every run_forever() iteration
+        and at least every REFRESH seconds while the loop waits for the next check."""
         self.camera, self.detector, self.describer = camera, detector, describer
         self.notifier = notifier
+        self._setting_interval = check_interval   # CHECK_INTERVAL, until the admin sets another
         self.check_interval = check_interval
         self.capture_seconds = capture_seconds
         self.frame_every = frame_every
@@ -160,9 +167,16 @@ class Watcher:
         self.enabled = state.get("enabled", True)
         self.changed_by = state.get("changed_by")
         self.changed_at = state.get("changed_at")
+        self._saved_interval = state.get("check_interval")   # what the admin set, if anything
+        self.check_interval = self._saved_interval or self._setting_interval
+        if self._saved_interval is not None:
+            log.info("check interval %s s comes from state.json, not from CHECK_INTERVAL (%s s)",
+                     self.check_interval, self._setting_interval)
         self._fail_streak, self._fail_alerted = 0, False
         self._last = None
         self._next_at = time.time()
+        self._next_housekeeping = time.time()
+        self._last_beat = float("-inf")
         self._period = Period()
 
     # -- controls (called by the bot) --
@@ -192,6 +206,27 @@ class Watcher:
             self._check_now.set()
             return True
 
+    def set_check_interval(self, seconds, by=None):
+        """Seconds between two checks, counted from now. None goes back to the
+        CHECK_INTERVAL setting. False if `seconds` is not a whole number above zero,
+        None if state.json could not be written (the interval is then unchanged).
+        The value is saved, so it is still in use after a restart."""
+        if seconds is not None and (type(seconds) is not int
+                                    or not 0 < seconds <= self.MAX_INTERVAL):
+            return False
+        with self._state_lock:
+            # Saved first: a failed write leaves everything as it was.
+            try:
+                self._save_state(self.enabled, self.changed_by, self.changed_at, seconds)
+            except OSError:
+                log.exception("could not save the check interval; it is unchanged")
+                return None
+            self._saved_interval = seconds
+            self.check_interval = self._setting_interval if seconds is None else seconds
+            self._next_at = time.time() + self.check_interval
+        log.info("check interval: %s s (by %s)", self.check_interval, by)
+        return True
+
     def status(self) -> Status:
         outside_schedule = not in_window(self._window)
         return Status(
@@ -213,18 +248,43 @@ class Watcher:
     def run_forever(self):
         self._notify("started", self.enabled)
         while True:
-            self._check_now.wait(max(0.0, self._next_at - time.time()))
-            if self._on_loop:
-                self._on_loop()
+            self._wait_for_next_check()
+            due = self._next_at
             try:
                 manual = self._run_next_check()
             except Exception:
                 log.exception("check crashed")
                 manual = False
-            if not manual or time.time() >= self._next_at:
-                self._next_at = time.time() + self.check_interval
+            self._schedule_next(due, manual)
             self._maybe_summary()
+
+    def _schedule_next(self, due, manual):
+        """Count the next check from now, unless it was scheduled meanwhile: an
+        interval set while this check ran (or one still due) then stays as it is."""
+        with self._state_lock:
+            if self._next_at == due and (not manual or time.time() >= due):
+                self._next_at = time.time() + self.check_interval
+
+    def _wait_for_next_check(self):
+        """Block until a check is requested or due. The wait is cut into WAKE-long
+        slices, so that a check interval set in the meantime applies without a restart.
+        Each slice also removes old alert photos and touches the heartbeat: neither
+        may depend on a check being due."""
+        while True:
+            self._housekeeping()
+            if self._check_now.wait(min(self.WAKE, max(0.0, self._next_at - time.time()))):
+                return
+            if time.time() >= self._next_at:
+                return
+
+    def _housekeeping(self):
+        now = time.time()
+        if now >= self._next_housekeeping:
+            self._next_housekeeping = now + self.HOUSEKEEPING
             self._prune_alerts()
+        if self._on_loop and now - self._last_beat >= self.REFRESH:
+            self._last_beat = now
+            self._on_loop()
 
     # -- internals --
     def _run_next_check(self):
@@ -258,7 +318,7 @@ class Watcher:
                 return False
             changed_by = str(by) if by is not None else None
             changed_at = time.time()
-            self._save_state(enabled, changed_by, changed_at)
+            self._save_state(enabled, changed_by, changed_at, self._saved_interval)
             self.enabled = enabled
             self.changed_by = changed_by
             self.changed_at = changed_at
@@ -372,6 +432,10 @@ class Watcher:
                 raise ValueError
             if state.get("changed_at") is not None:
                 datetime.fromtimestamp(state["changed_at"])
+            interval = state.get("check_interval")
+            if interval is not None and (type(interval) is not int
+                                         or not 0 < interval <= self.MAX_INTERVAL):
+                raise ValueError
             return state
         except FileNotFoundError:
             return {}
@@ -379,8 +443,11 @@ class Watcher:
             log.warning("Unreadable or invalid state.json; scheduled watching is OFF until explicitly enabled")
             return {"enabled": False}
 
-    def _save_state(self, enabled, changed_by, changed_at):
+    def _save_state(self, enabled, changed_by, changed_at, interval):
+        """Write state.json; `interval` (the admin's) is stored only when one is set."""
+        state = {"enabled": enabled, "changed_by": changed_by, "changed_at": changed_at}
+        if interval is not None:
+            state["check_interval"] = interval
         tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"enabled": enabled, "changed_by": changed_by,
-                                   "changed_at": changed_at}))
+        tmp.write_text(json.dumps(state))
         tmp.replace(self.state_file)

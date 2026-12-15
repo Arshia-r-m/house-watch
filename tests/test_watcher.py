@@ -7,7 +7,10 @@ Without Docker: pip install numpy pillow, then python -m unittest discover -s te
 """
 import json
 import logging
+import os
 import tempfile
+import threading
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +24,7 @@ from housewatch.detect import Detection
 from housewatch.members import MembershipError, MemberStore
 from housewatch.notify.telegram import TelegramAuthError
 from housewatch.notify.telegram import TelegramBot, TelegramNotifier
+from housewatch.notify.telegram.bot import ADMIN_COMMANDS, MEMBER_COMMANDS, _every, _in
 
 ADMIN, SARA, BOB, EVE = "1", "2", "3", "666"
 EMPTY = Image.new("RGB", (64, 48), (128, 128, 128))
@@ -451,6 +455,207 @@ class SharedStateTests(Base):
         self.assertFalse(self.w.request_check(video=False))
         self.assertTrue(self.w._run_next_check())
         self.assertIsNotNone(self.w.status().last)
+
+
+class IntervalTests(Base):
+    """The admin sets the seconds between checks from Telegram; members cannot."""
+
+    def saved_state(self):
+        path = self.data / "state.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def test_admin_sets_the_interval_and_it_survives_a_restart(self):
+        out = self.say(ADMIN, "/interval 30", "Arshia")
+        self.assertEqual(self.w.check_interval, 30)
+        self.assertIn("Checks run every 30 s now (before: 5 min)", out[0]["text"])
+        self.assertEqual(self.saved_state()["check_interval"], 30)
+        self.assertEqual(self.make_watcher().check_interval, 30, "still 30 s after a restart")
+
+    def test_restart_logs_where_the_saved_interval_comes_from(self):
+        self.say(ADMIN, "/interval 30")
+        logging.disable(logging.NOTSET)
+        with self.assertLogs("house-watch", "INFO") as logs:
+            self.make_watcher()
+        self.assertIn("check interval 30 s comes from state.json, not from CHECK_INTERVAL (300 s)",
+                      "\n".join(logs.output))
+
+    def test_new_interval_schedules_the_next_check_from_now(self):
+        self.say(ADMIN, "/interval 60")
+        self.assertAlmostEqual(self.w._next_at - time.time(), 60, delta=2)
+
+    def test_a_later_switch_keeps_the_saved_interval(self):
+        self.say(ADMIN, "/interval 30")
+        self.say(ADMIN, "/off", "Arshia")
+        self.assertEqual(self.saved_state()["check_interval"], 30)
+        self.assertEqual(self.make_watcher().check_interval, 30)
+
+    def test_default_returns_to_the_setting_and_stops_saving_one(self):
+        self.say(ADMIN, "/interval 30")
+        out = self.say(ADMIN, "/interval default")
+        self.assertIn("Checks run every 5 min again", out[0]["text"])
+        self.assertEqual(self.w.check_interval, 300)
+        self.assertNotIn("check_interval", self.saved_state())
+        self.assertEqual(self.make_watcher().check_interval, 300)
+
+    def test_interval_alone_shows_the_current_value(self):
+        out = self.say(ADMIN, "/interval")
+        self.assertIn("Checks run every 5 min.", out[0]["text"])
+        self.assertIn("/interval <seconds>", out[0]["text"])
+        self.assertEqual((self.w.check_interval, self.saved_state()), (300, {}))
+
+    def test_only_a_positive_whole_number_of_seconds_is_accepted(self):
+        for text in ("0", "-30", "1.5", "abc", "30s", "1000000000", "٣٠", "30 60"):
+            with self.subTest(text=text):
+                out = self.say(ADMIN, f"/interval {text}")
+                self.assertIn("Usage: /interval", out[0]["text"])
+                self.assertEqual((self.w.check_interval, self.saved_state()), (300, {}))
+
+    def test_members_cannot_change_the_interval(self):
+        self.join(SARA, "Sara")
+        self.api.take()
+        out = self.say(SARA, "/interval 30")
+        self.assertIn("Commands:", out[0]["text"])
+        self.assertNotIn("/interval", out[0]["text"])
+        self.assertEqual((self.w.check_interval, self.saved_state()), (300, {}))
+
+    def test_admin_sees_the_command_in_the_help_and_the_menu(self):
+        out = self.say(ADMIN, "/help", "Arshia")
+        self.assertIn("/interval – seconds between checks", out[0]["text"])
+        self.assertIn("interval", [command for command, _ in ADMIN_COMMANDS])
+        self.assertNotIn("interval", [command for command, _ in MEMBER_COMMANDS])
+
+    def test_on_and_status_read_short_intervals_in_seconds(self):
+        self.say(ADMIN, "/interval 45")
+        self.say(ADMIN, "/off", "Arshia")
+        self.assertIn("checking every 45 s", self.say(ADMIN, "/on", "Arshia")[0]["text"])
+        self.w._next_at = time.time() + 40
+        self.assertRegex(self.say(ADMIN, "/status")[0]["text"], r"next check in (39|40) s")
+        self.w._next_at = time.time() + 305
+        self.assertIn("next check in 5 min", self.say(ADMIN, "/status")[0]["text"])
+
+    def test_every_and_in_read_hours_minutes_and_seconds(self):
+        for seconds, text in {1: "1 s", 45: "45 s", 60: "1 min", 90: "90 s", 300: "5 min",
+                              3600: "hour", 7200: "120 min"}.items():
+            with self.subTest(every=seconds):
+                self.assertEqual(_every(seconds), text)
+        self.assertEqual((_in(40), _in(60), _in(300)), ("40 s", "1 min", "5 min"))
+
+    def test_core_refuses_what_it_cannot_schedule(self):
+        for value in (0, -60, 1.5, True, "30", Watcher.MAX_INTERVAL + 1):
+            with self.subTest(value=value):
+                self.assertFalse(self.w.set_check_interval(value))
+        self.assertEqual((self.w.check_interval, self.saved_state()), (300, {}))
+        self.assertTrue(self.w.set_check_interval(Watcher.MAX_INTERVAL))
+
+    def test_saved_interval_out_of_range_turns_watching_off(self):
+        for value in (0, -30, 1.5, "30", True, 10 ** 12):
+            with self.subTest(value=value):
+                state = json.dumps({"enabled": True, "check_interval": value})
+                (self.data / "state.json").write_text(state)
+                w = self.make_watcher()
+                self.assertFalse(w.enabled)
+                self.assertEqual(w.check_interval, 300)
+
+    def test_a_shorter_interval_applies_while_the_watcher_waits(self):
+        """The loop looks at the schedule again every WAKE seconds, so it never
+        sleeps through a check interval that was shortened meanwhile."""
+        self.w.WAKE = 0.01
+        self.w._next_at = time.time() + 300
+        moved = threading.Timer(0.03, lambda: setattr(self.w, "_next_at", time.time() + 0.02))
+        waiter = threading.Thread(target=self.w._wait_for_next_check, daemon=True)
+        waiter.start()
+        moved.start()
+        waiter.join(5)
+        moved.cancel()
+        self.assertFalse(waiter.is_alive(), "still waiting for the old deadline")
+
+    def test_a_requested_check_ends_the_wait(self):
+        self.w._next_at = time.time() + 300
+        waiter = threading.Thread(target=self.w._wait_for_next_check, daemon=True)
+        waiter.start()
+        threading.Timer(0.02, self.w._check_now.set).start()
+        waiter.join(5)
+        self.assertFalse(waiter.is_alive(), "a requested check must end the wait at once")
+
+    def test_run_forever_follows_an_interval_shortened_while_it_waits(self):
+        checks = []
+
+        def check():
+            checks.append(time.monotonic())
+            if len(checks) == 2:
+                raise SystemExit        # ends the thread quietly; run_forever catches only Exception
+
+        self.w._run_next_check = check
+        loop = threading.Thread(target=self.w.run_forever, daemon=True)
+        loop.start()
+        time.sleep(0.05)                 # the first check is over; the next one is due in 300 s
+        self.say(ADMIN, "/interval 1")
+        started = checks[0]
+        loop.join(5)
+        self.assertFalse(loop.is_alive(), "no second check after the interval was shortened")
+        self.assertLess(checks[1] - started, 3, "it waited for the old 300 s")
+
+    def test_an_interval_set_during_a_check_keeps_its_deadline(self):
+        set_to = []
+
+        def check():
+            if set_to:                       # the second check: the interval was set during the first
+                raise SystemExit
+            self.w.set_check_interval(1)
+            set_to.append(self.w._next_at)
+
+        self.w._run_next_check = check
+        loop = threading.Thread(target=self.w.run_forever, daemon=True)
+        loop.start()
+        loop.join(5)
+        self.assertFalse(loop.is_alive())
+        self.assertEqual(self.w._next_at, set_to[0], "the end of the check moved the deadline")
+
+    def test_the_deadline_still_moves_after_an_ordinary_check(self):
+        def stop():
+            raise SystemExit        # ends the thread once the next check is scheduled
+
+        self.w._run_next_check = lambda: False
+        self.w._maybe_summary = stop
+        self.w._next_at = time.time() - 5
+        loop = threading.Thread(target=self.w.run_forever, daemon=True)
+        loop.start()
+        loop.join(5)
+        self.assertAlmostEqual(self.w._next_at - time.time(), 300, delta=2)
+
+    def test_old_alert_photos_are_removed_while_a_long_interval_waits(self):
+        self.w.alert_dir.mkdir()
+        old = self.w.alert_dir / "old.jpg"
+        old.write_bytes(b"x")
+        os.utime(old, (time.time() - 40 * 86400,) * 2)
+        self.w.WAKE = 0.01
+        self.w._next_at = time.time() + 300
+        threading.Timer(0.05, lambda: setattr(self.w, "_next_at", time.time())).start()
+        waiter = threading.Thread(target=self.w._wait_for_next_check, daemon=True)
+        waiter.start()
+        waiter.join(5)
+        self.assertFalse(waiter.is_alive())
+        self.assertFalse(old.exists(), "a long interval must not keep photos past KEEP_ALERT_DAYS")
+
+    def test_a_long_wait_keeps_touching_the_heartbeat(self):
+        beat = mock.Mock()
+        w = self.make_watcher(on_loop=beat)
+        w.WAKE, w.REFRESH = 0.01, 0
+        w._next_at = time.time() + 300
+        threading.Timer(0.05, lambda: setattr(w, "_next_at", time.time())).start()
+        waiter = threading.Thread(target=w._wait_for_next_check, daemon=True)
+        waiter.start()
+        waiter.join(5)
+        self.assertFalse(waiter.is_alive())
+        self.assertGreaterEqual(beat.call_count, 2, "the heartbeat went stale during the wait")
+
+    def test_admin_is_told_when_the_interval_cannot_be_saved(self):
+        with mock.patch.object(self.w, "_save_state", side_effect=OSError("read-only")):
+            out = self.say(ADMIN, "/interval 30")
+            self.assertIsNone(self.w.set_check_interval(30))
+        self.assertIn("Could not save that", out[0]["text"])
+        self.assertIn("Checks still run every 5 min", out[0]["text"])
+        self.assertEqual((self.w.check_interval, self.saved_state()), (300, {}))
 
 
 class CheckVideoTests(Base):
