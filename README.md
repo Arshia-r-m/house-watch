@@ -153,6 +153,7 @@ describes what the person looks like and is doing.
 | `/check` | admin, members | Look right now and reply with the result and a 20 s clip. |
 | `/status` | admin, members | Whether it is watching, the last check, the counters. |
 | `/members` | admin | Approve join requests, remove members, unblock people. |
+| `/interval` | admin | Show or change the seconds between checks, for example `/interval 30`. The value survives a restart; `/interval default` returns to `CHECK_INTERVAL`. |
 
 Housemates open a private chat with the bot and press Start; you get an
 **Approve** button. Messages in group chats are ignored.
@@ -215,7 +216,7 @@ ones you are most likely to change:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `CHECK_INTERVAL`, `CAPTURE_SECONDS` | `300`, `20` | Look 20 s every 5 minutes. |
+| `CHECK_INTERVAL`, `CAPTURE_SECONDS` | `300`, `20` | Look 20 s every 5 minutes. The admin can change the first from Telegram with `/interval`. |
 | `WATCH_SCHEDULE` | off | Only watch between two times, for example `20:00-06:00`. |
 | `ALERT_COOLDOWN` | `0` | Minimum seconds between two person alerts. |
 | `MIN_CONF` | `0.5` | How sure the detector must be. Higher means fewer false alarms and more misses. |

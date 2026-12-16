@@ -17,6 +17,7 @@ class TextNotifierTests(unittest.TestCase):
                                 ntfy_url="https://example.test/topic")
             with patch.object(cli, "verify_token", return_value=False), \
                  patch.object(cli, "Watcher") as watcher, patch.object(cli, "TelegramBot") as bot:
+                watcher.return_value.check_interval = settings.check_interval
                 cli.serve(settings, (Mock(), Mock(), Mock()))
         watcher.return_value.run_forever.assert_called_once_with()
         bot.assert_not_called()

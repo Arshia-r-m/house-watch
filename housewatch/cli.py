@@ -162,7 +162,7 @@ def serve(settings: Settings, parts):
         on_loop=beat.touch, watch_schedule=settings.watch_schedule,
         alert_cooldown=settings.alert_cooldown, camera_name=settings.camera_name)
     log.info("started: watching %s, every %ss, %d notification channel(s), description %s",
-             "ON" if watcher.enabled else "OFF", settings.check_interval, len(sinks),
+             "ON" if watcher.enabled else "OFF", watcher.check_interval, len(sinks),
              "on" if describer else "off")
     if telegram:
         bot = TelegramBot(api, members, watcher, telegram, on_poll=beat.touch, on_auth_error=beat.fail)
