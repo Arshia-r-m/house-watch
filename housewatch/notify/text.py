@@ -46,7 +46,8 @@ class TextNotifier:
 
     def person_alert(self, alert):
         location = f" ({alert.camera_name})" if alert.camera_name else ""
-        self._send("person_detected", f"Person detected{location} at {alert.seen_at}.")
+        title = "Person detected" if alert.verified else "Possible person detected (unverified)"
+        self._send("person_detected", f"{title}{location} at {alert.seen_at}.")
 
     def person_description(self, ref, text, error):
         pass

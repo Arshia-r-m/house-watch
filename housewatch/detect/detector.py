@@ -11,7 +11,7 @@ from housewatch.detect.types import Detection, nms
 class PersonDetector:
     SIZE = 640
 
-    def __init__(self, model_xml, min_conf=0.5, threads=2):
+    def __init__(self, model_xml, min_conf=0.6, threads=2):
         import openvino as ov
 
         core = ov.Core()

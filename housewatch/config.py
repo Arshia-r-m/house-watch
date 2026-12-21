@@ -34,12 +34,13 @@ class Settings:
 
     # person detector
     model_xml: str = "/models/yolo26n_openvino_model/yolo26n.xml"
-    min_conf: float = 0.5                    # confidence needed to count as a person
+    min_conf: float = 0.6                    # confidence needed to count as a person
     detector_threads: int = 2                # CPU threads per detection
 
     # description: a local vision-language model behind an OpenAI-style API
     llm_url: str = "http://llm:8080"
-    describe: bool = False                   # opt in to describing the person in alert photos
+    describe: bool = False                   # opt in to verifying and describing detections
+    verify_timeout: int = 30                 # s for all model calls of one check
     llm_extra_body: dict = field(default_factory=lambda: dict(DEFAULT_EXTRA_BODY))
 
     # schedule
@@ -115,7 +116,7 @@ def load_settings(env=None):
     except ValueError as error:
         raise SettingsError(str(error)) from None
     for name in ("check_interval", "capture_seconds", "frame_every", "summary_interval",
-                 "detector_threads"):
+                 "detector_threads", "verify_timeout"):
         value = getattr(settings, name)
         if not math.isfinite(value) or value <= 0:
             raise SettingsError(f"{name.upper()} must be finite and greater than zero")
