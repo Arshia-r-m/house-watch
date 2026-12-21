@@ -30,13 +30,18 @@ class CheckResult:
     error: str | None = None                   # last camera error, if any
     hits: list = field(default_factory=list)   # [(time, img, [Detection])] frames with people
     best: tuple | None = None                  # the hit with the most confident person
+    rejected_frames: int = 0                   # candidates rejected by the vision model
+    rejected: bool = False                     # every verified candidate was rejected
+    unverified: bool = False                   # the model was asked but gave no verdict
+    description: str | None = None             # the model's text for `best`
+    description_error: str | None = None       # why there is no description, if it failed
     video: bytes | None = None                 # MP4 of the whole look (requested checks only)
     video_error: str | None = None             # why there is no video, if recording failed
 
     @property
     def outcome(self):
         """'person', 'clear', 'dark' or 'failed'."""
-        if self.hits:
+        if self.hits and not self.rejected:
             return "person"
         if self.error:
             return "failed"
@@ -53,9 +58,10 @@ class CheckResult:
     def text(self):
         t = self.at.strftime("%H:%M:%S")
         return {
-            "person": f"{t}: PERSON seen in {len(self.hits)}/{self.frames} frames "
-                      f"(best {self.confidence:.0%})",
-            "clear": f"{t}: nobody seen ({self.frames} frames)",
+            "person": f"{t}: {'UNVERIFIED possible PERSON' if self.unverified else 'PERSON'} "
+                      f"seen in {len(self.hits)}/{self.frames} frames (best {self.confidence:.0%})",
+            "clear": f"{t}: nobody confirmed ({self.rejected_frames} detector candidate(s) "
+                     f"rejected)" if self.rejected else f"{t}: nobody seen ({self.frames} frames)",
             "dark": f"{t}: too dark to see ({self.dark} dark frames)",
             "failed": f"{t}: incomplete check ({self.frames} usable frames): "
                       f"{self.error or 'no usable frames'}",
@@ -72,6 +78,7 @@ class PersonAlert:
     confidence: float        # best person score, 0-1
     described: bool          # whether a description will follow
     camera_name: str = ""    # human-readable label, not a device path
+    verified: bool = True    # False when the vision model was asked but gave no verdict
 
 
 @dataclass
@@ -80,6 +87,7 @@ class Period:
     start: float = field(default_factory=time.time)
     checks: int = 0
     people: int = 0
+    rejected: int = 0             # detector candidates the vision model rejected
     dark: int = 0
     failed: int = 0
 
@@ -134,12 +142,15 @@ class Watcher:
     MAX_INTERVAL = 999_999_999     # the largest check interval, in seconds
     HOUSEKEEPING = 3600.0          # s: how often old alert photos are removed
     REFRESH = 60.0                 # s: how often a long wait touches the heartbeat
+    MAX_VERIFICATIONS = 3          # frames per check shown to the model, to bound the delay
 
     def __init__(self, camera: Camera, detector: Detector, describer: Describer | None,
                  notifier: Notifier, *, check_interval: int, capture_seconds: int,
                  frame_every: float, summary_interval: int, data_dir, keep_alert_days: int,
-                 on_loop=None, watch_schedule="", alert_cooldown=0, camera_name=""):
-        """`describer` may be None: alerts are then sent without a description.
+                 on_loop=None, watch_schedule="", alert_cooldown=0, camera_name="",
+                 verify_timeout=30):
+        """`describer` may be None: alerts are then sent unchecked, without a description.
+        `verify_timeout`: seconds for all model calls of one check together.
         `on_loop`: the heartbeat; called at the top of every run_forever() iteration
         and at least every REFRESH seconds while the loop waits for the next check."""
         self.camera, self.detector, self.describer = camera, detector, describer
@@ -154,6 +165,7 @@ class Watcher:
         self._window = parse_window(watch_schedule)
         self._alert_cooldown = alert_cooldown
         self._camera_name = camera_name
+        self._verify_timeout = verify_timeout
         self._last_broadcast = float("-inf")
         self.state_file = Path(data_dir) / "state.json"
         self.alert_dir = Path(data_dir) / "alerts"
@@ -335,9 +347,12 @@ class Watcher:
         with self._lock:
             r = inspect(self.camera, self.detector, self.capture_seconds, self.frame_every,
                         record=record)
+            if r.hits:
+                self._verify(r)
             self._last = r
             p = self._period
             p.checks += 1
+            p.rejected += r.rejected_frames
             (log.warning if r.outcome == "person" else log.info)("check: %s", r.text())
 
             if r.outcome in ("dark", "failed"):
@@ -368,31 +383,80 @@ class Watcher:
             if manual:   # the asker also gets the result + video
                 self._notify("manual_result", r, by)
 
-    def _alert(self, r):
-        t, img, dets = r.best
-        marked = annotate(img, dets)
+    def _verify(self, r):
+        """Archive the hit frames and let the vision model confirm them, best first, before
+        the check gets its outcome. A frame it confirms, or gives no verdict on, becomes
+        `r.best`; when it rejects every frame it is shown, `r.rejected` is set."""
+        stem = f"{r.at:%Y-%m-%d_%H%M%S_%f}"
+        if self.describer is None:    # verification and description off (DESCRIBE=false)
+            self._archive(f"{stem}.jpg", r.best)
+            return
+        hits = sorted(r.hits, key=lambda h: max(d.score for d in h[2]), reverse=True)
+        deadline = time.monotonic() + self._verify_timeout
+        for rank, hit in enumerate(hits[:self.MAX_VERIFICATIONS]):
+            _, img, dets = hit
+            # Saved before the model call, so a crash cannot discard the only evidence.
+            candidate = self._archive(f"candidate-{stem}-{rank}.jpg", hit)
+            description = None
+            try:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("verification deadline exceeded")
+                description = self.describer.describe(img, [d.box for d in dets],
+                                                      timeout=remaining)
+            except Exception as e:  # noqa: BLE001
+                r.description_error = f"{type(e).__name__}: {e}"
+
+            if description is not None and not description.person_present:
+                # The verdict is fallible and scene text is untrusted: keep the image for
+                # audit, and look at the other hit frames before clearing this check.
+                r.rejected_frames += 1
+                self._rename(candidate, f"rejected-{stem}-{rank}.jpg")
+                log.info("person detection rejected: %s", description.text)
+                continue
+
+            r.best = hit
+            r.unverified = description is None
+            r.description = description.text if description else None
+            self._rename(candidate, f"{stem}.jpg")
+            log.info("description: %s", r.description or r.description_error)
+            return
+        r.rejected = True
+
+    def _archive(self, name, hit):
+        """Save a hit frame, people boxed. None if that fails: it must not stop an alert."""
+        _, img, dets = hit
         try:
             self.alert_dir.mkdir(parents=True, exist_ok=True)
-            (self.alert_dir / f"{r.at:%Y-%m-%d_%H%M%S_%f}.jpg").write_bytes(to_jpeg(marked))
+            path = self.alert_dir / name
+            path.write_bytes(to_jpeg(annotate(img, dets)))
+            return path
         except OSError:
             log.exception("Could not save the alert locally; continuing notification delivery")
+            return None
+
+    def _rename(self, path, name):
+        if path is None:
+            return
+        try:
+            path.replace(path.with_name(name))
+        except OSError:
+            log.exception("Could not rename an alert photo")
+
+    def _alert(self, r):
         now = time.monotonic()
         if now - self._last_broadcast < self._alert_cooldown:
             log.info("person broadcast suppressed during alert cooldown")
             return
         self._last_broadcast = now
+        t, img, dets = r.best
         ref = self._notify("person_alert", PersonAlert(
-            seen_at=t, photo=to_jpeg(marked, 1280), people=len(dets),
+            seen_at=t, photo=to_jpeg(annotate(img, dets), 1280), people=len(dets),
             frames_with_people=len(r.hits), frames=r.frames, confidence=r.confidence,
-            described=self.describer is not None, camera_name=self._camera_name))
-        if self.describer is None:    # description switched off (DESCRIBE=false)
-            return
-        try:
-            text, error = self.describer.describe(img), None
-        except Exception as e:  # noqa: BLE001
-            text, error = None, f"{type(e).__name__}: {e}"
-        log.info("description: %s", text or error)
-        self._notify("person_description", ref, text, error)
+            described=self.describer is not None, camera_name=self._camera_name,
+            verified=not r.unverified))
+        if self.describer is not None:
+            self._notify("person_description", ref, r.description, r.description_error)
 
     def _maybe_summary(self):
         p = self._period

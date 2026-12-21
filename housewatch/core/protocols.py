@@ -30,9 +30,10 @@ class Detector(Protocol):
 
 
 class Describer(Protocol):
-    """Writes a short description of a photo. Implementation: housewatch.describe."""
+    """Verifies detections and describes the photo. Implementation: housewatch.describe."""
 
-    def describe(self, img) -> str:
+    def describe(self, img, boxes=None, timeout: float | None = None) -> "Description":
+        """A verdict (person_present) and a text; raise when there is no usable verdict."""
         ...
 
 

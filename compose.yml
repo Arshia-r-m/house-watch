@@ -73,8 +73,7 @@ services:
       - "1"                              # one request at a time (default: auto/4)
       - --cache-ram
       - "0"                              # no prompt cache (default 8192 MiB); each alert is a new image anyway
-      - --sleep-idle-seconds
-      - "120"                            # unload the model 2 min after the last request (default: never)
+      # The model stays loaded (the default), so that verification does not wait for a cold load.
       - --no-webui                       # API only, no chat web page
     volumes:
       - ./models:/models:ro
