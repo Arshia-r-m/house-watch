@@ -89,7 +89,8 @@ class TelegramNotifier:
     def person_alert(self, a):
         """Photo to everyone; uploaded once, then re-sent by Telegram file_id."""
         location = f" ({a.camera_name})" if a.camera_name else ""
-        caption = (f"🚨 Person detected{location} at {a.seen_at}\n"
+        title = "Person detected" if a.verified else "Possible person detected (UNVERIFIED)"
+        caption = (f"🚨 {title}{location} at {a.seen_at}\n"
                    f"{a.people} person(s) in the clearest frame; seen in "
                    f"{a.frames_with_people} of {a.frames} frames (confidence {a.confidence:.0%}).")
         if a.described and self.outbox is None:
@@ -129,7 +130,10 @@ class TelegramNotifier:
             lines = [f"⚠️ Incomplete monitoring {window}: "
                      f"{usable} of {p.checks} checks completed with usable coverage."]
         else:
-            lines = [f"🟢 No person detected during {p.checks} checks ({window})."]
+            seen = "confirmed" if p.rejected else "detected"
+            lines = [f"🟢 No person {seen} during {p.checks} checks ({window})."]
+        if p.rejected:
+            lines.append(f"🔎 {p.rejected} detector candidate(s) rejected; images kept locally.")
         if p.dark:
             lines.append(f"🌙 {p.dark} check(s) were too dark to see anything.")
         if p.failed:
@@ -146,7 +150,8 @@ class TelegramNotifier:
     def manual_result(self, r, by):
         """Result + video, only to whoever asked (a person found also went to everyone)."""
         chat = getattr(by, "chat_id", None) or self.members.admin_id
-        text = (f"✅ Check: nobody seen ({r.frames} frames)." if r.outcome == "clear"
+        text = (f"🔎 Check: {r.text()}" if r.outcome == "clear" and r.rejected
+                else f"✅ Check: nobody seen ({r.frames} frames)." if r.outcome == "clear"
                 else f"🚨 Check: {r.text()}" if r.outcome == "person"
                 else f"Check: {r.text()}")
         if r.video:
@@ -326,7 +331,7 @@ class TelegramBot:
         lines = [f"Watching: {'ON' if s.enabled else 'OFF'}{self._since()}, {nxt}",
                  f"Last check: {s.last.text() if s.last else 'no check yet'}",
                  f"This period: {p.checks} checks, {p.people} with a person, "
-                 f"{p.dark} dark, {p.failed} failed."]
+                 f"{p.rejected} rejected candidate(s), {p.dark} dark, {p.failed} failed."]
         if role == "admin":
             lines.append(f"Members: {len(self.members.list('members'))}, "
                           f"waiting: {len(self.members.list('pending'))}")

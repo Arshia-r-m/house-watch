@@ -162,12 +162,17 @@ Instead of Telegram, or next to it, House Watch can send plain-text events to
 an [ntfy](https://ntfy.sh) topic or a webhook of your own. Those carry text
 only, never photos, and do not accept commands.
 
-### Optional: descriptions
+### Optional: verification and descriptions
 
-Descriptions come from a small vision model that runs on the same laptop in a
-second container. They cost 1.9 GB of download and about 3 GB of memory while
-active. A 2-billion-parameter model can be wrong about details, so read them
-as a hint, not as fact.
+A small vision model can run on the same laptop in a second container. It looks
+at each detection before you are alerted: when it sees no person in up to three
+frames, no alert is sent. Otherwise it describes the person. If it fails or
+takes longer than `VERIFY_TIMEOUT`, you still get the alert, marked UNVERIFIED.
+
+It costs 1.9 GB of download and about 3 GB of memory, all the time. A
+2-billion-parameter model can be wrong: it may describe details badly, or
+reject a real person. Rejected photos stay in `data/alerts/` as
+`rejected-*.jpg`, and `/status` counts them.
 
 ```sh
 sh scripts/download-models.sh --with-llm
@@ -185,6 +190,7 @@ analytics. This is the whole list of what happens to your data.
 |---|---|---|
 | Camera frames | Processed on your machine and discarded. | Not stored. |
 | Alert photo | Sent to Telegram for the admin and approved members. | `data/alerts/` for 30 days, on your disk. |
+| Rejected detection | Not sent. | `data/alerts/rejected-*.jpg` for 30 days, on your disk. |
 | Description | Written by the local model, sent to Telegram. | Only in the container log. |
 | `/check` clip | Sent to the person who asked. | Not stored. |
 | Bot token, camera password | Read from `.env`, used to reach Telegram and the camera. | Only in `.env`. |
@@ -219,7 +225,7 @@ ones you are most likely to change:
 | `CHECK_INTERVAL`, `CAPTURE_SECONDS` | `300`, `20` | Look 20 s every 5 minutes. The admin can change the first from Telegram with `/interval`. |
 | `WATCH_SCHEDULE` | off | Only watch between two times, for example `20:00-06:00`. |
 | `ALERT_COOLDOWN` | `0` | Minimum seconds between two person alerts. |
-| `MIN_CONF` | `0.5` | How sure the detector must be. Higher means fewer false alarms and more misses. |
+| `MIN_CONF` | `0.6` | How sure the detector must be. Higher means fewer false alarms and more misses. |
 | `KEEP_ALERT_DAYS` | `30` | Days to keep alert photos. |
 | `TZ` | `UTC` | Time zone for the times in messages. |
 | `PUID`, `PGID` | `1000`, `1000` | The user the containers run as. Must own `data/`. |

@@ -20,6 +20,7 @@ from PIL import Image
 
 from housewatch.camera import Capture
 from housewatch.core import CheckResult, Period, Watcher
+from housewatch.describe import Description
 from housewatch.detect import Detection
 from housewatch.members import MembershipError, MemberStore
 from housewatch.notify.telegram import TelegramAuthError
@@ -63,11 +64,22 @@ class FakeDetector:
 
 class FakeDescriber:
     fail = False
+    invalid = False
+    person_present = True
 
-    def describe(self, img):
+    def __init__(self):
+        self.calls = []
+        self.verdicts = []
+
+    def describe(self, img, boxes=None, timeout=None):
+        self.calls.append({"img": img, "boxes": boxes, "timeout": timeout})
         if self.fail:
             raise TimeoutError("slow")
-        return "One person by the door."
+        if self.invalid:
+            raise ValueError("invalid model JSON")
+        present = self.verdicts.pop(0) if self.verdicts else self.person_present
+        text = "One person by the door." if present else "Only a chair is visible."
+        return Description(present, text)
 
 
 class FakeAPI:
@@ -206,6 +218,7 @@ class CoreTests(Base):
         out = self.api.take()
         self.assertEqual(out[0]["kind"], "photo")
         self.assertIn("seen in 1 of 3 frames", out[0]["text"])
+        self.assertNotIn("UNVERIFIED", out[0]["text"])
         self.assertEqual(out[1]["reply_to"], 1)
         self.assertIn("One person by the door", out[1]["text"])
         self.assertEqual(len(list((self.data / "alerts").glob("*.jpg"))), 1)
@@ -222,12 +235,103 @@ class CoreTests(Base):
         self.assertNotIn("Description follows", out[0]["text"])
         self.assertIn("PERSON", w.status().last.text())
 
-    def test_model_failure_still_alerts(self):
+    def test_model_rejection_suppresses_false_person_alert_but_keeps_audit_image(self):
+        self.cam.mode, self.desc.person_present = "person", False
+        self.w._check(manual=False)
+        self.assertEqual(self.api.take(), [])
+        last = self.w.status().last
+        self.assertTrue(last.rejected)
+        self.assertEqual(last.outcome, "clear")
+        self.assertEqual(last.rejected_frames, 1)
+        self.assertEqual(self.w.status().period.people, 0)
+        self.assertEqual(self.w.status().period.rejected, 1)
+        alerts = self.data / "alerts"
+        self.assertEqual(len(list(alerts.glob("rejected-*.jpg"))), 1)
+        self.assertEqual(len(list(alerts.glob("*.jpg"))), 1, "only the audit image")
+
+    def test_rejection_checks_other_hit_frames_before_clearing(self):
+        chair = Image.new("RGB", (64, 48), (20, 20, 20))
+
+        class TwoObjectDetector:
+            def detect(self, img):
+                if img is chair:
+                    return [Detection(0.95, (1, 1, 20, 40))]
+                if img is PERSON:
+                    return [Detection(0.70, (20, 1, 40, 40))]
+                return []
+
+        self.cam.capture = lambda seconds, every: Capture(
+            frames=[("chair", chair), ("person", PERSON)])
+        self.w.detector = TwoObjectDetector()
+        self.desc.verdicts = [False, True]
+        self.w._check(manual=False)
+        out = self.api.take()
+        self.assertEqual(len(self.desc.calls), 2)
+        self.assertIs(self.desc.calls[0]["img"], chair)
+        self.assertIs(self.desc.calls[1]["img"], PERSON)
+        self.assertIn("confidence 70%", out[0]["text"])
+        self.assertNotIn("UNVERIFIED", out[0]["text"])
+        self.assertFalse(self.w.status().last.rejected)
+        self.assertEqual(self.w.status().period.people, 1)
+        self.assertEqual(self.w.status().period.rejected, 1)
+        self.assertEqual(len(list((self.data / "alerts").glob("rejected-*.jpg"))), 1)
+
+    def test_model_failure_still_alerts_as_unverified(self):
         self.cam.mode, self.desc.fail = "person", True
         self.w._check(manual=False)
         out = self.api.take()
         self.assertEqual(out[0]["kind"], "photo")
+        self.assertIn("UNVERIFIED", out[0]["text"])
         self.assertIn("model failed: TimeoutError", out[1]["text"])
+        self.assertLessEqual(self.desc.calls[0]["timeout"], 30)
+        self.assertTrue(self.w.status().last.unverified)
+
+    def test_invalid_model_output_still_alerts_as_unverified(self):
+        self.cam.mode, self.desc.invalid = "person", True
+        self.w._check(manual=False)
+        out = self.api.take()
+        self.assertIn("UNVERIFIED", out[0]["text"])
+        self.assertIn("ValueError", out[1]["text"])
+
+    def test_verification_stops_after_three_rejected_frames(self):
+        self.cam.capture = lambda seconds, every: Capture(frames=[("t", PERSON)] * 5)
+        self.desc.person_present = False
+        self.w._check(False)
+        self.assertEqual(len(self.desc.calls), Watcher.MAX_VERIFICATIONS)
+        self.assertEqual(self.w.status().last.outcome, "clear")
+
+    def test_verification_deadline_is_shared_and_ends_in_an_unverified_alert(self):
+        self.cam.mode = "person"
+        self.make_watcher(verify_timeout=0)._check(False)
+        self.assertEqual(self.desc.calls, [])
+        out = self.api.take()
+        self.assertIn("UNVERIFIED", out[0]["text"])
+        self.assertIn("deadline", out[1]["text"])
+
+    def test_rejection_in_a_partial_capture_is_not_clear(self):
+        self.cam.capture = lambda seconds, every: Capture(frames=[("t", PERSON)], error="timeout")
+        self.desc.person_present = False
+        self.w._check(False)
+        self.assertEqual(self.w.status().last.outcome, "failed")
+        self.assertEqual(self.w.status().period.failed, 1)
+
+    def test_rejection_does_not_start_the_alert_cooldown(self):
+        self.cam.mode, self.desc.verdicts = "person", [False, True]
+        w = self.make_watcher(alert_cooldown=600)
+        w._check(False)
+        self.assertEqual(self.api.take(), [])
+        w._check(False)
+        self.assertEqual(self.api.take()[0]["kind"], "photo")
+
+    def test_summary_and_status_mention_rejected_candidates(self):
+        self.cam.mode, self.desc.person_present = "person", False
+        self.w._check(False)
+        self.assertIn("1 rejected candidate", self.say(ADMIN, "/status")[0]["text"])
+        self.w._period.start -= 3601
+        self.w._maybe_summary()
+        text = self.api.take()[0]["text"]
+        self.assertIn("No person confirmed", text)
+        self.assertIn("1 detector candidate(s) rejected", text)
 
     def test_camera_failing_warns_once_then_recovers(self):
         self.cam.mode = "fail"
@@ -683,6 +787,15 @@ class CheckVideoTests(Base):
         videos = [m for m in out if m["kind"] == "video"]
         self.assertEqual([v["chat"] for v in videos], [SARA])
         self.assertIn("PERSON seen", videos[0]["text"])
+
+    def test_rejected_detection_sends_clear_result_only_to_asker(self):
+        self.cam.mode, self.desc.person_present = "person", False
+        self.say(SARA, "/check")
+        out = self.run_requested_check()
+        self.assertEqual(len(out), 1)
+        self.assertEqual((out[0]["kind"], out[0]["chat"]), ("video", SARA))
+        self.assertIn("nobody confirmed", out[0]["text"])
+        self.assertIn("rejected", out[0]["text"])
 
     def test_scheduled_check_and_on_do_not_record(self):
         self.w._check(False)

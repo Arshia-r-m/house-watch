@@ -38,7 +38,8 @@ def wire(settings: Settings):
     describer). The describer is None when description is switched off."""
     camera = build_camera(settings)
     detector = PersonDetector(settings.model_xml, settings.min_conf, settings.detector_threads)
-    describer = (Describer(settings.llm_url, extra_body=settings.llm_extra_body)
+    describer = (Describer(settings.llm_url, timeout=settings.verify_timeout,
+                           extra_body=settings.llm_extra_body)
                  if settings.describe else None)
     return camera, detector, describer
 
@@ -69,7 +70,9 @@ def test_once(settings: Settings, parts, describe):
         print("no description: off (DESCRIBE=false in .env)")
     elif describe:
         t1 = time.monotonic()
-        print("description:", describer.describe(img), f"({time.monotonic() - t1:.0f}s")
+        description = describer.describe(img, [d.box for d in dets])
+        print("description:", description.text, f"(person_present={description.person_present}; "
+              f"{time.monotonic() - t1:.0f}s)")
     return 0
 
 
@@ -160,7 +163,8 @@ def serve(settings: Settings, parts):
         frame_every=settings.frame_every, summary_interval=settings.summary_interval,
         data_dir=settings.data_dir, keep_alert_days=settings.keep_alert_days,
         on_loop=beat.touch, watch_schedule=settings.watch_schedule,
-        alert_cooldown=settings.alert_cooldown, camera_name=settings.camera_name)
+        alert_cooldown=settings.alert_cooldown, camera_name=settings.camera_name,
+        verify_timeout=settings.verify_timeout)
     log.info("started: watching %s, every %ss, %d notification channel(s), description %s",
              "ON" if watcher.enabled else "OFF", watcher.check_interval, len(sinks),
              "on" if describer else "off")

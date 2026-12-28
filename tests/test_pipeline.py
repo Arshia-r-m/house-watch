@@ -70,7 +70,9 @@ class PipelineTests(unittest.TestCase):
                 responses = {
                     "sendPhoto": {"result": {"message_id": 7}},
                     "completions": {"choices": [
-                        {"message": {"content": "A test person-shaped detection."}}]},
+                        {"message": {"content": json.dumps({
+                            "person_present": True,
+                            "description": "A test person-shaped detection."})}}]},
                     "sendMessage": {"result": {"message_id": 8}},
                 }
                 return io.BytesIO(json.dumps(responses[method]).encode())
@@ -79,8 +81,8 @@ class PipelineTests(unittest.TestCase):
                 watcher._check(False)
             self.assertEqual(watcher.status().last.outcome, "person")
             self.assertEqual([method for method, _ in sent],
-                             ["sendPhoto", "completions", "sendMessage"])
-            self.assertIn(b"Content-Type: image/jpeg", sent[0][1])
-            self.assertIn(b"data:image/jpeg;base64,", sent[1][1])
+                             ["completions", "sendPhoto", "sendMessage"])
+            self.assertIn(b"Content-Type: image/jpeg", sent[1][1])
+            self.assertIn(b"data:image/jpeg;base64,", sent[0][1])
             self.assertIn(b"reply_to_message_id=7", sent[2][1])
             self.assertEqual(len(list((work / "alerts").glob("*.jpg"))), 1)
